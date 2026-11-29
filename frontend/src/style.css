@@ -1,0 +1,94 @@
+@import "tailwindcss";
+
+@font-face {
+  font-family: DINish;
+  src: url('./fonts/DINish-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: DINish;
+  src: url('./fonts/DINish-Bold.woff2') format('woff2');
+  font-weight: 700;
+  font-display: swap;
+}
+
+@theme {
+  --font-sans: DINish, system-ui, sans-serif;
+  --color-primary: #386bed;
+  --color-primary-hover: #3d6df0;
+  --color-primary-disabled: #315fd7;
+  --color-page: #000;
+  --color-card: #121212;
+  --color-border: #383838;
+  --color-control: #666;
+  --color-ink: #fff;
+  --color-muted: #b3b3b3;
+  --color-link: #8facff;
+}
+
+:root {
+  color-scheme: dark;
+  --danger: #ff9eaf;
+  --header-icon: #fff;
+  --topbar-height: 68px;
+  --focus-ring: #a3a3a3;
+  --drop-target-outline: var(--focus-ring);
+  --surface-hover-shade: rgb(255 255 255 / 12%);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --color-primary-hover: #315fd7;
+  --color-page: #f4f6fc;
+  --color-card: #fff;
+  --color-border: #ccd5e9;
+  --color-control: #78849f;
+  --color-ink: #101831;
+  --color-muted: #4d5d7d;
+  --color-link: #214cbb;
+  --danger: #ac2345;
+  --header-icon: #000;
+  --focus-ring: var(--color-link);
+  --drop-target-outline: var(--color-primary);
+  --surface-hover-shade: rgb(0 0 0 / 8%);
+}
+
+body {
+  min-height: 100svh;
+  background: var(--color-page);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 1.5;
+}
+
+main {
+  width: min(1060px, calc(100% - 48px));
+  margin-inline: auto;
+}
+
+.site-header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-card);
+}
+
+.bar {
+  display: flex;
+  min-height: calc(var(--topbar-height) - 1px);
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding-inline: 16px;
+}
+
+.brand, .workspace-nav a, .account-controls,
+.button, .icon-button, .checkbox, .form-actions {
+  display: inline-flex;
+  align-items: center;
+}
+

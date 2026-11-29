@@ -1,8 +1,14 @@
 import { createRoot } from 'react-dom/client'
-
+import './style.css'
 createRoot(document.getElementById('root')!).render(
-  <main>
-    <h1>Clipped</h1>
-    <p>Your clips. Your server.</p>
-  </main>,
+  <>
+    <header className="site-header">
+      <div className="bar">
+        <img src="/wordmark.svg" alt="Clipped" width="112" />
+      </div>
+    </header>
+    <main>
+      <h1>Your clips. Your server.</h1>
+    </main>
+  </>,
 )
