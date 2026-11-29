@@ -1,0 +1,11 @@
+.local/
+node_modules/
+dist/
+data/
+.env
+.env.*
+!.env.example
+!.env.production.example
+*.tsbuildinfo
+*.log
+.DS_Store

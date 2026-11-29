@@ -1,0 +1,20 @@
+{
+  "name": "clipped",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "frontend"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "vite --config frontend/vite.config.ts --port 3000",
+    "build": "tsc -p frontend && vite build --config frontend/vite.config.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "~5.9.3",
+    "vite": "8.4.1"
+  }
+}
