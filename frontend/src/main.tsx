@@ -1,3 +1,4 @@
+import { LibraryPreview } from './Landing'
 import { ThemeSwitch } from './ThemeSwitch'
 import { createRoot } from 'react-dom/client'
 import './style.css'
@@ -11,6 +12,7 @@ createRoot(document.getElementById('root')!).render(
     </header>
     <main>
       <h1>Your clips. Your server.</h1>
+      <LibraryPreview />
     </main>
   </>,
 )
