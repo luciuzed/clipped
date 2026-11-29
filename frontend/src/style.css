@@ -92,3 +92,5 @@ main {
   align-items: center;
 }
 
+
+.icon-button { cursor:pointer; padding:10px; color:var(--header-icon); }
