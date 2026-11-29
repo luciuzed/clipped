@@ -3,18 +3,20 @@
   "private": true,
   "type": "module",
   "workspaces": [
-    "frontend"
+    "frontend",
+    "backend"
   ],
   "engines": {
     "node": ">=24"
   },
   "scripts": {
-    "dev": "vite --config frontend/vite.config.ts --port 3000",
+    "dev": "tsx watch --include backend/src/**/*.ts backend/src/index.ts",
     "build": "tsc -p frontend && vite build --config frontend/vite.config.ts"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
     "typescript": "~5.9.3",
-    "vite": "8.4.1"
+    "vite": "8.4.1",
+    "tsx": "^4.20.0"
   }
 }
