@@ -13,12 +13,14 @@
     "dev": "tsx watch --include backend/src/**/*.ts backend/src/index.ts",
     "build": "npm run typecheck && vite build --config frontend/vite.config.ts && tsc -p backend/tsconfig.build.json",
     "start": "node backend/dist/index.js --built",
-    "typecheck": "tsc -p frontend && tsc -p backend"
+    "typecheck": "tsc -p frontend && tsc -p backend",
+    "test": "vitest run backend/test"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
     "typescript": "~5.9.3",
     "vite": "8.4.1",
-    "tsx": "^4.20.0"
+    "tsx": "^4.20.0",
+    "vitest": "^4.0.0"
   }
 }
