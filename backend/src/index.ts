@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm'
 import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
+import { acceptsWriteOrigin } from './request-origin.js'
 import Fastify, { type FastifyRequest } from 'fastify'
 import { drizzle } from 'drizzle-orm/postgres-js'
 import { migrate } from 'drizzle-orm/postgres-js/migrator'
@@ -39,6 +40,12 @@ async function main() {
     await db.insert(settings).values({ id: 1, publicUrl: env.PUBLIC_URL }).onConflictDoNothing()
     const [state] = await db.select().from(settings)
     app.addHook('onRequest', async (_req, reply) => {
+      if (!['GET', 'HEAD', 'OPTIONS'].includes(_req.method)) {
+        const source = _req.headers.origin
+        const site = _req.headers['sec-fetch-site']?.toString()
+        if (!source || !acceptsWriteOrigin(source, _req.protocol, _req.host, site, state.publicUrl))
+          return reply.code(403).send({ error: 'Open the workspace in your browser.' })
+      }
       reply.header('Referrer-Policy', 'no-referrer')
       if (env.production)
         reply
