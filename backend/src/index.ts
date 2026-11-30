@@ -1,11 +1,14 @@
-import { eq } from 'drizzle-orm'
+import { randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
-import { acceptsWriteOrigin } from './request-origin.js'
 import Fastify, { type FastifyRequest } from 'fastify'
+import cookie from '@fastify/cookie'
+import rateLimit from '@fastify/rate-limit'
 import { drizzle } from 'drizzle-orm/postgres-js'
 import { migrate } from 'drizzle-orm/postgres-js/migrator'
 import postgres from 'postgres'
+import { api } from './api.js'
+import { createSessionAuth } from './auth.js'
 import { readConfig } from './config.js'
 import { settings } from './schema.js'
 
@@ -39,27 +42,18 @@ async function main() {
     await migrate(db, { migrationsFolder: resolve('backend/migrations') })
     await db.insert(settings).values({ id: 1, publicUrl: env.PUBLIC_URL }).onConflictDoNothing()
     const [state] = await db.select().from(settings)
+    const token = randomBytes(32).toString('base64url')
     app.addHook('onRequest', async (_req, reply) => {
-      if (!['GET', 'HEAD', 'OPTIONS'].includes(_req.method)) {
-        const source = _req.headers.origin
-        const site = _req.headers['sec-fetch-site']?.toString()
-        if (!source || !acceptsWriteOrigin(source, _req.protocol, _req.host, site, state.publicUrl))
-          return reply.code(403).send({ error: 'Open the workspace in your browser.' })
-      }
       reply.header('Referrer-Policy', 'no-referrer')
       if (env.production)
         reply
           .header('X-Content-Type-Options', 'nosniff')
           .header('Content-Security-Policy', contentPolicy)
     })
-    app.get('/api/health', async (_req, reply) => {
-      reply.header('Access-Control-Allow-Origin', '*')
-      const [row] = await db
-        .select({ instanceId: settings.instanceId })
-        .from(settings)
-        .where(eq(settings.id, 1))
-      return { status: 'ok', database: 'connected', instanceId: row.instanceId }
-    })
+    await app.register(cookie)
+    await app.register(rateLimit, { global: false })
+    const auth = createSessionAuth(db, env.SESSION_SECRET)
+    await app.register(async (scope) => api(scope, db, token, env, auth), { prefix: '/api' })
     let renderHtml: (req: FastifyRequest) => Promise<string>
     if (process.argv.includes('--built')) {
       const dist = resolve('frontend/dist')
@@ -95,6 +89,10 @@ async function main() {
     }
     app.all('/api/*', async (_req, reply) => reply.code(404).send({ error: 'Unknown API route.' }))
     await app.listen({ port: env.PORT, host: env.HOST })
+    if (!state.initialized) {
+      const setupOrigin = env.production ? env.PUBLIC_URL : 'http://localhost:' + env.PORT
+      console.info('First-run setup: ' + setupOrigin + '/setup?token=' + token)
+    }
     function shutdown() {
       const timeout = setTimeout(() => process.exit(1), 10000)
       timeout.unref()
