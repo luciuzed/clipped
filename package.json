@@ -11,7 +11,9 @@
   },
   "scripts": {
     "dev": "tsx watch --include backend/src/**/*.ts backend/src/index.ts",
-    "build": "tsc -p frontend && vite build --config frontend/vite.config.ts"
+    "build": "npm run typecheck && vite build --config frontend/vite.config.ts && tsc -p backend/tsconfig.build.json",
+    "start": "node backend/dist/index.js --built",
+    "typecheck": "tsc -p frontend && tsc -p backend"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
