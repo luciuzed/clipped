@@ -111,4 +111,22 @@ export async function api(
     })
     return openSession(user, req, reply)
   })
+  app.post('/login', limit, async (req, reply) => {
+    const input = credentials.parse(req.body)
+    const [candidate] = await db.select().from(users).where(eq(users.username, input.username))
+    const valid = await verify(candidate?.passwordHash ?? fallbackHash, input.password)
+    if (!valid || !candidate) throw fail(401, 'Check your username and password.')
+    return openSession(
+      { id: candidate.id, role: candidate.role, username: candidate.username },
+      req,
+      reply,
+    )
+  })
+  app.post('/logout', async (req, reply) => {
+    if (req.cookies[key]) await db.delete(sessions).where(eq(sessions.digest, digest(req.cookies[key])))
+    reply
+      .clearCookie(key, { path: '/', secure: secureCookie(req), httpOnly: true, sameSite: 'lax' })
+      .code(204)
+      .send()
+  })
 }
