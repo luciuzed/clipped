@@ -1,6 +1,12 @@
+import { eq } from 'drizzle-orm'
 import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import Fastify, { type FastifyRequest } from 'fastify'
+import { drizzle } from 'drizzle-orm/postgres-js'
+import { migrate } from 'drizzle-orm/postgres-js/migrator'
+import postgres from 'postgres'
+import { readConfig } from './config.js'
+import { settings } from './schema.js'
 
 const serverRoute = /^\/(?:api|v|g|media)(?:\/|$)/
 const contentPolicy = [
@@ -16,27 +22,36 @@ const contentPolicy = [
 ].join('; ')
 
 async function main() {
-  const env = {
-    PORT: Number(process.env.PORT || 3000),
-    HOST: '127.0.0.1',
-    PUBLIC_URL: 'http://localhost:3000',
-    production: process.env.NODE_ENV === 'production',
-    trustProxy: false,
-  }
+  const env = readConfig()
   if (env.production && !process.argv.includes('--built'))
     throw new Error('Use npm start to serve the compiled app in production.')
+  const client = postgres(env.DATABASE_URL, { connect_timeout: 5, onnotice: () => {} })
+  const db = drizzle(client)
   const app = Fastify({
-    trustProxy: env.trustProxy,
+    trustProxy: env.TRUST_PROXY,
     requestTimeout: env.production ? 600_000 : 0,
   })
+  app.addHook('onClose', async () => {
+    await client.end({ timeout: 5 })
+  })
   try {
-    app.get('/api/health', async () => ({ status: 'ok' }))
+    await migrate(db, { migrationsFolder: resolve('backend/migrations') })
+    await db.insert(settings).values({ id: 1, publicUrl: env.PUBLIC_URL }).onConflictDoNothing()
+    const [state] = await db.select().from(settings)
     app.addHook('onRequest', async (_req, reply) => {
       reply.header('Referrer-Policy', 'no-referrer')
       if (env.production)
         reply
           .header('X-Content-Type-Options', 'nosniff')
           .header('Content-Security-Policy', contentPolicy)
+    })
+    app.get('/api/health', async (_req, reply) => {
+      reply.header('Access-Control-Allow-Origin', '*')
+      const [row] = await db
+        .select({ instanceId: settings.instanceId })
+        .from(settings)
+        .where(eq(settings.id, 1))
+      return { status: 'ok', database: 'connected', instanceId: row.instanceId }
     })
     let renderHtml: (req: FastifyRequest) => Promise<string>
     if (process.argv.includes('--built')) {
@@ -60,7 +75,7 @@ async function main() {
         server: {
           middlewareMode: true,
           ws: { server: app.server },
-          allowedHosts: [new URL(env.PUBLIC_URL).hostname, '.trycloudflare.com'],
+          allowedHosts: [new URL(state.publicUrl).hostname, '.trycloudflare.com'],
         },
       })
       await app.register(import('@fastify/middie'))

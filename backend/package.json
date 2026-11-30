@@ -5,6 +5,9 @@
   "dependencies": {
     "fastify": "^5.6.0",
     "@fastify/middie": "^9.0.0",
-    "@fastify/static": "^11.0.0"
+    "@fastify/static": "^11.0.0",
+    "zod": "^4.1.0",
+    "postgres": "^3.4.7",
+    "drizzle-orm": "^0.45.0"
   }
 }
