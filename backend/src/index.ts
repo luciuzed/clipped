@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
+import { mkdir, readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import Fastify, { type FastifyRequest } from 'fastify'
 import cookie from '@fastify/cookie'
@@ -29,6 +30,18 @@ async function main() {
   const env = readConfig()
   if (env.production && !process.argv.includes('--built'))
     throw new Error('Use npm start to serve the compiled app in production.')
+  for (const tool of ['ffmpeg', 'ffprobe']) {
+    try {
+      execFileSync(tool, ['-version'], { stdio: 'ignore', timeout: 10000 })
+    } catch {
+      throw new Error(tool + ' is missing or could not run. See the prerequisites in README.md.')
+    }
+  }
+  await Promise.all(
+    ['tmp', 'originals', 'videos', 'thumbs', 'audio'].map((dir) =>
+      mkdir(resolve(env.DATA_DIR, dir), { recursive: true }),
+    ),
+  )
   const client = postgres(env.DATABASE_URL, { connect_timeout: 5, onnotice: () => {} })
   const db = drizzle(client)
   const app = Fastify({
