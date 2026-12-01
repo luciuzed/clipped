@@ -1,5 +1,17 @@
 import type { ReactNode } from 'react'
-import { ArrowDown, Check, Film, Folder, Link2, Mountain, Scissors, Upload } from 'lucide-react'
+import {
+  ArrowDown,
+  ArrowUpRight,
+  Check,
+  Film,
+  Folder,
+  Link2,
+  Mountain,
+  Scissors,
+  Upload,
+} from 'lucide-react'
+import { Link } from 'react-router-dom'
+import type { Workspace } from '@clipped/shared/types'
 import './landing.css'
 
 const features = [
@@ -72,7 +84,15 @@ function LibraryPreview() {
   )
 }
 
-export function Landing({ themeControl }: { themeControl: ReactNode }) {
+export function Landing({ state, themeControl }: { state?: Workspace; themeControl: ReactNode }) {
+  let entry = { path: '/login', label: 'Sign in' }
+  if (state?.user) entry = { path: '/', label: 'Open library' }
+  else if (state?.needsSetup) entry = { path: '/setup', label: 'Set up workspace' }
+  const primary =
+    state?.allowSignups && !state.needsSetup && !state.user
+      ? { path: '/register', label: 'Create account' }
+      : entry
+
   return (
     <div className="landing">
       <title>Clipped | Your clips. Your server.</title>
@@ -89,7 +109,12 @@ export function Landing({ themeControl }: { themeControl: ReactNode }) {
             <a href="#features">Features</a>
             <a href="#how-it-works">How it works</a>
           </nav>
-          <div className="landing-account">{themeControl}</div>
+          <div className="landing-account">
+            {themeControl}
+            <Link className="landing-header-link" to={entry.path}>
+              {entry.label}
+            </Link>
+          </div>
         </div>
       </header>
       <main className="landing-width landing-main">
@@ -105,6 +130,10 @@ export function Landing({ themeControl }: { themeControl: ReactNode }) {
               straight to the player.
             </p>
             <div className="landing-cta">
+              <Link to={primary.path} className="button">
+                {primary.label}
+                <ArrowUpRight size={18} aria-hidden="true" />
+              </Link>
               <a href="#how-it-works" className="landing-secondary-link">
                 See how it works
                 <ArrowDown size={16} aria-hidden="true" />
@@ -150,6 +179,7 @@ export function Landing({ themeControl }: { themeControl: ReactNode }) {
         <a className="brand" href="#top" aria-label="Back to top">
           <img src="/wordmark.svg" alt="" width="85" height="30" />
         </a>
+        <Link to={entry.path}>{entry.label}</Link>
       </footer>
     </div>
   )
