@@ -111,6 +111,21 @@ export async function api(
     })
     return openSession(user, req, reply)
   })
+  app.post('/register', limit, async (req, reply) => {
+    const input = credentials.parse(req.body)
+    const user = await db.transaction(async (tx) => {
+      const [s] = await tx.select().from(settings).where(eq(settings.id, 1)).for('share')
+      if (!s.initialized || !s.allowSignups) throw fail(403, 'Registration is closed.')
+      const [member] = await tx
+        .insert(users)
+        .values({ username: input.username, passwordHash: await hash(input.password), role: 'member' })
+        .onConflictDoNothing()
+        .returning(columns)
+      if (!member) throw fail(409, 'That username is already in use.')
+      return member
+    })
+    return openSession(user, req, reply)
+  })
   app.post('/login', limit, async (req, reply) => {
     const input = credentials.parse(req.body)
     const [candidate] = await db.select().from(users).where(eq(users.username, input.username))
@@ -128,5 +143,11 @@ export async function api(
       .clearCookie(key, { path: '/', secure: secureCookie(req), httpOnly: true, sameSite: 'lax' })
       .code(204)
       .send()
+  })
+  app.patch('/settings', async (req) => {
+    if ((await currentUser(req))?.role !== 'admin') throw fail(403, 'Administrator access is required.')
+    const input = z.object({ publicUrl: origin, allowSignups: z.boolean() }).parse(req.body)
+    await db.update(settings).set(input).where(eq(settings.id, 1))
+    return { saved: true }
   })
 }

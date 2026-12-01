@@ -14,6 +14,7 @@ import type { Viewer } from '@clipped/shared/types'
 import { Account } from './Account'
 import { Landing } from './Landing'
 
+import { Settings } from './Settings'
 import { request, workspace } from './client'
 import './style.css'
 
@@ -38,6 +39,12 @@ function Sidebar({ role }: { role: Viewer['role'] }) {
           <Film size={18} aria-hidden="true" />
           <span>Library</span>
         </NavLink>
+        {role === 'admin' && (
+          <NavLink to="/settings" aria-label="Workspace settings">
+            <Settings2 size={18} aria-hidden="true" />
+            <span>Settings</span>
+          </NavLink>
+        )}
       </nav>
     </aside>
   )
@@ -136,6 +143,22 @@ function App() {
                   ) : (
                     <Account key="login" mode="login" state={state} />
                   )
+                }
+              />
+              <Route
+                path="/register"
+                element={
+                  user || state.needsSetup || !state.allowSignups ? (
+                    <Navigate to="/" replace />
+                  ) : (
+                    <Account key="register" mode="register" state={state} />
+                  )
+                }
+              />
+              <Route
+                path="/settings"
+                element={
+                  user?.role === 'admin' ? <Settings state={state} /> : <Navigate to="/" replace />
                 }
               />
               <Route
