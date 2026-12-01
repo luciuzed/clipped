@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { spawn } from 'node:child_process'
-
+import { rename, rm, stat } from 'node:fs/promises'
+import { resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 
 export class MediaError extends Error {}
@@ -125,5 +126,286 @@ export async function probe(path: string, signal: AbortSignal) {
     video: { ...video, width: video.width, height: video.height },
     duration,
     audio: result.streams.some((stream) => stream.codec_type === 'audio'),
+  }
+}
+
+function fit({ width, height }: Dimensions, longestSide: number): Dimensions {
+  const scale = Math.min(1, longestSide / Math.max(width, height))
+  const even = (pixels: number) => Math.max(2, Math.floor((pixels * scale) / 2) * 2)
+  return { width: even(width), height: even(height) }
+}
+
+export async function readDiscordDimensions(dataDir: string, id: string, signal: AbortSignal) {
+  const {
+    video: { width, height },
+  } = await probe(resolve(dataDir, clipPaths(id).discordPath), signal)
+  return { width, height }
+}
+
+function displaySize(video: Stream & Dimensions) {
+  const [numerator, denominator] = (video.sample_aspect_ratio ?? '').split(':').map(Number)
+  const sar = numerator > 0 && denominator > 0 ? numerator / denominator : 1
+  const rotation = video.side_data_list?.find((data) => typeof data.rotation === 'number')?.rotation ?? 0
+  const angle = (rotation * Math.PI) / 180
+  const width = video.width * sar
+  const sine = Math.abs(Math.sin(angle))
+  const cosine = Math.abs(Math.cos(angle))
+  return { width: width * cosine + video.height * sine, height: width * sine + video.height * cosine }
+}
+
+function videoFilter(video: Stream, { width, height }: Dimensions) {
+  const scale = `scale=${width}:${height},setsar=1`
+  if (!['smpte2084', 'arib-std-b67'].includes(video.color_transfer ?? '')) return scale
+  const primaries = new Set([
+    'bt709',
+    'bt470bg',
+    'smpte170m',
+    'bt2020',
+    'smpte428',
+    'smpte431',
+    'smpte432',
+  ])
+  const matrices = new Set(['bt709', 'bt470bg', 'smpte170m', 'bt2020nc', 'bt2020c', 'ictcp'])
+  const inputPrimaries =
+    video.color_primaries && primaries.has(video.color_primaries) ? video.color_primaries : 'bt2020'
+  const inputMatrix =
+    video.color_space && matrices.has(video.color_space) ? video.color_space : 'bt2020nc'
+  return (
+    `${scale},zscale=pin=${inputPrimaries}:min=${inputMatrix}:t=linear:npl=100,format=gbrpf32le,` +
+    'zscale=p=bt709,tonemap=tonemap=hable:desat=2,zscale=t=bt709:m=bt709:r=limited,format=yuv420p'
+  )
+}
+
+export function normalizedPicture(video: Stream & Dimensions) {
+  const size = fit(displaySize(video), 1920)
+  return { ...size, filter: videoFilter(video, size) }
+}
+
+type EncodeOptions = {
+  video: Stream
+  filter: string
+  audioRate: string
+  frameRate: number
+  rate: string[]
+  maxDuration: number
+  onProgressLine?: (line: string) => void
+}
+
+async function encode(input: string, output: string, signal: AbortSignal, options: EncodeOptions) {
+  const { video, filter, audioRate, frameRate, rate, maxDuration, onProgressLine } = options
+  await run(
+    'ffmpeg',
+    [
+      ...ffmpegOptions,
+      ...inputOptions,
+      '-threads',
+      '2',
+      '-i',
+      input,
+      '-map',
+      `0:${video.index}`,
+      '-map',
+      '0:a:0?',
+      '-map_metadata',
+      '-1',
+      '-map_chapters',
+      '-1',
+      '-vf',
+      filter,
+      '-fpsmax',
+      String(frameRate),
+      '-pix_fmt',
+      'yuv420p',
+      '-c:v',
+      'libx264',
+      '-threads',
+      '2',
+      '-preset',
+      'veryfast',
+      ...rate,
+      '-c:a',
+      'aac',
+      '-ac',
+      '2',
+      '-b:a',
+      audioRate,
+      '-t',
+      String(maxDuration + 1),
+      '-movflags',
+      '+faststart',
+      ...(onProgressLine ? ['-progress', 'pipe:1', '-nostats'] : []),
+      output,
+    ],
+    signal,
+    encodeTimeout,
+    onProgressLine,
+  )
+}
+
+async function makeDiscordCopy(
+  input: string,
+  output: string,
+  base: Awaited<ReturnType<typeof probe>>,
+  limit: number,
+  signal: AbortSignal,
+) {
+  const audioRate = base.audio ? 64_000 : 0
+  const rate = Math.floor(((limit * 0.93 - 16_384) * 8) / base.duration - audioRate)
+  if (rate < 220_000) return null
+  const longestSide = rate < 400_000 ? 480 : rate < 850_000 ? 720 : 1280
+  const { width, height } = fit(base.video, longestSide)
+  try {
+    await encode(input, output, signal, {
+      video: base.video,
+      filter: `scale=${width}:${height},setsar=1`,
+      audioRate: '64k',
+      frameRate: 30,
+      rate: ['-b:v', String(rate), '-maxrate', String(rate), '-bufsize', String(rate * 2)],
+      maxDuration: base.duration,
+    })
+    return (await stat(output)).size <= limit ? { width, height } : null
+  } catch {
+    signal.throwIfAborted()
+    return null
+  }
+}
+
+export async function finishVideo(
+  dataDir: string,
+  convertedPath: string,
+  thumbPath: string,
+  discordPath: string,
+  limits: Limits,
+  signal: AbortSignal,
+  onProgress: (percent: number) => Promise<unknown>,
+) {
+  const converted = resolve(dataDir, convertedPath)
+  const thumbnail = resolve(dataDir, thumbPath)
+  const discord = resolve(dataDir, discordPath)
+  const base = await probe(converted, signal)
+  if (base.duration > limits.durationSeconds + 0.15)
+    throw new MediaError('This video exceeds the workspace duration limit.')
+  await onProgress(92)
+  await run(
+    'ffmpeg',
+    [
+      ...ffmpegOptions,
+      ...inputOptions,
+      '-threads',
+      '2',
+      '-i',
+      converted,
+      '-map',
+      `0:${base.video.index}`,
+      '-frames:v',
+      '1',
+      '-c:v',
+      'mjpeg',
+      '-threads',
+      '2',
+      '-q:v',
+      '3',
+      '-f',
+      'image2',
+      '-update',
+      '1',
+      thumbnail,
+    ],
+    signal,
+    60_000,
+  )
+  await onProgress(95)
+  const { size: sizeBytes } = await stat(converted)
+  const needsDiscordCopy = sizeBytes > limits.discordBytes
+  const discordSize = needsDiscordCopy
+    ? await makeDiscordCopy(converted, discord, base, limits.discordBytes, signal)
+    : null
+  if (!discordSize) await rm(discord, { force: true })
+  return {
+    thumbPath,
+    discordPath: discordSize ? discordPath : null,
+    discordWidth: discordSize?.width ?? null,
+    discordHeight: discordSize?.height ?? null,
+    discordFallback: needsDiscordCopy && !discordSize,
+    durationMs: Math.round(base.duration * 1000),
+    sizeBytes,
+    width: base.video.width,
+    height: base.video.height,
+  }
+}
+
+export async function processVideo(
+  dataDir: string,
+  limits: Limits,
+  video: { id: string },
+  signal: AbortSignal,
+  onProgress: (percent: number) => Promise<unknown>,
+) {
+  signal.throwIfAborted()
+  const paths = clipPaths(video.id)
+  const original = resolve(dataDir, paths.originalPath)
+  const converted = resolve(dataDir, paths.basePath)
+  const thumbnail = resolve(dataDir, paths.thumbPath)
+  const discord = resolve(dataDir, paths.discordPath)
+  try {
+    await stat(original)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    await rename(resolve(dataDir, paths.tmp), original)
+  }
+  await rm(resolve(dataDir, paths.sidecar), { force: true })
+  const source = await probe(original, signal).catch((error) => {
+    signal.throwIfAborted()
+    if (error instanceof MediaError) throw error
+    throw new MediaError('This file could not be read as a supported video.')
+  })
+  if (source.duration > limits.durationSeconds)
+    throw new MediaError('This video exceeds the workspace duration limit.')
+
+  let progress = 1
+  let report = Promise.resolve<unknown>(undefined)
+  let reportError: unknown
+  await onProgress(progress)
+  try {
+    await encode(original, converted, signal, {
+      video: source.video,
+      filter: normalizedPicture(source.video).filter,
+      audioRate: '128k',
+      frameRate: 60,
+      rate: ['-crf', '23'],
+      maxDuration: limits.durationSeconds,
+      onProgressLine: (line) => {
+        const key = 'out_time_us='
+        if (!line.startsWith(key)) return
+        const percent = Math.min(
+          90,
+          Math.round((Number(line.slice(key.length)) / 1_000_000 / source.duration) * 90),
+        )
+        if (!Number.isFinite(percent) || percent <= progress) return
+        progress = percent
+        report = report
+          .then(() => onProgress(percent))
+          .catch((error) => {
+            reportError = error
+          })
+      },
+    }).finally(() => report)
+    if (reportError) throw reportError
+    return {
+      originalPath: paths.originalPath,
+      basePath: paths.basePath,
+      ...(await finishVideo(
+        dataDir,
+        paths.basePath,
+        paths.thumbPath,
+        paths.discordPath,
+        limits,
+        signal,
+        onProgress,
+      )),
+    }
+  } catch (error) {
+    await Promise.allSettled([converted, thumbnail, discord].map((file) => rm(file, { force: true })))
+    throw error
   }
 }
