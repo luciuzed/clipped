@@ -280,6 +280,40 @@ export async function registerVideos(
     return reply.code(204).send()
   })
 
+  app.post('/videos/:id/retry', async (req) => {
+    const { id, filter } = await owned(req)
+    return db.transaction(async (tx) => {
+      const [row] = await tx.select().from(videos).where(filter).for('update')
+      if (!row) throw fail(404, 'Clip not found.')
+      if (row.status !== 'failed') throw fail(409, 'Only failed clips can be retried.')
+      const paths = clipPaths(id)
+      const original = await fileSize(resolve(env.DATA_DIR, paths.originalPath))
+      if (
+        original !== row.sourceSize &&
+        (await fileSize(resolve(env.DATA_DIR, paths.tmp))) !== row.sourceSize
+      ) {
+        throw fail(409, 'The source file is missing or incomplete. Upload the video again.')
+      }
+      return clip(await queue.enqueue(tx, id))
+    })
+  })
+
+  for (const [route, field, type] of [
+    ['preview', 'basePath', 'video/mp4'],
+    ['thumbnail', 'thumbPath', 'image/jpeg'],
+  ] as const) {
+    app.get('/videos/:id/' + route, async (req, reply) => {
+      const { filter } = await owned(req)
+      const [row] = await db.select().from(videos).where(filter)
+      const path = field === 'basePath' ? (row?.outputPath ?? row?.basePath) : row?.[field]
+      if (row?.status !== 'ready' || !path) throw fail(404, 'Media not found.')
+      return reply
+        .type(type)
+        .header('X-Content-Type-Options', 'nosniff')
+        .sendFile(path, { cacheControl: false })
+    })
+  }
+
   app.route({
     method: ['POST', 'HEAD', 'PATCH', 'OPTIONS'],
     url: '/uploads/:id',
