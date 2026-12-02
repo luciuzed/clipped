@@ -11,6 +11,7 @@
     "drizzle-orm": "^0.45.0",
     "@fastify/cookie": "^11.0.0",
     "@fastify/rate-limit": "^10.0.0",
-    "@node-rs/argon2": "^2.0.2"
+    "@node-rs/argon2": "^2.0.2",
+    "pg-boss": "^12.41.0"
   }
 }

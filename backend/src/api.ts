@@ -1,3 +1,4 @@
+import { startVideoQueue } from './video-queue.js'
 import { videos } from './schema.js'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { hash, verify } from '@node-rs/argon2'
@@ -71,6 +72,9 @@ export async function api(
       .code(code)
       .send({ error: code >= 500 ? 'The workspace could not complete this request.' : err.message })
   })
+  const queue = await startVideoQueue(db, env)
+  app.addHook('onClose', queue.stop)
+  await queue.markFailedJobs()
   app.get('/videos', async (req) => {
     const user = await currentUser(req)
     if (!user) throw fail(401, 'Sign in to access your clips.')
