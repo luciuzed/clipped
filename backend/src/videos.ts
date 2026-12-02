@@ -14,8 +14,16 @@ import { audioAssets, users, videos } from './schema.js'
 import { mib, startVideoQueue } from './video-queue.js'
 
 const params = z.object({ id: z.uuid().refine((value) => value === value.toLowerCase()) })
-
+const withoutNull = (value: string) => !value.includes(String.fromCharCode(0))
 const access = z.enum(['link', 'private'])
+const details = z
+  .object({
+    title: z.string().trim().min(1).max(200).refine(withoutNull, 'Use a valid title.'),
+    description: z.string().trim().max(2000).refine(withoutNull, 'Use a valid description.'),
+    access,
+  })
+  .partial()
+  .refine((value) => Object.keys(value).length > 0, 'Provide the details to change.')
 const reservation = z.object({
   filename: z
     .string()
@@ -239,6 +247,15 @@ export async function registerVideos(
     })
     if (!row) throw fail(409, 'Resume or cancel your current upload first.')
     return reply.code(201).send(clip(row))
+  })
+
+  app.patch('/videos/:id', async (req) => {
+    const { filter } = await owned(req)
+    const input = details.parse(req.body)
+    const update = { ...input, version: sql`${videos.version} + 1` }
+    const [row] = await db.update(videos).set(update).where(filter).returning()
+    if (!row) throw fail(404, 'Clip not found.')
+    return clip(row)
   })
 
   app.delete('/videos/:id', async (req, reply) => {
