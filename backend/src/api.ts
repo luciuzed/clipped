@@ -1,5 +1,3 @@
-import { startVideoQueue } from './video-queue.js'
-import { videos } from './schema.js'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { hash, verify } from '@node-rs/argon2'
 import { eq, lt } from 'drizzle-orm'
@@ -11,6 +9,7 @@ import { type createSessionAuth, sessionCookie as key, viewerColumns as columns 
 import { origin, type Config } from './config.js'
 import { acceptsWriteOrigin } from './request-origin.js'
 import { sessions, settings, users } from './schema.js'
+import { registerVideos } from './videos.js'
 
 const credentials = z.object({
   username: z
@@ -34,11 +33,13 @@ export async function api(
   const secureCookie = (req: FastifyRequest) => req.headers.origin?.startsWith('https://') === true
   async function openSession(user: Viewer, req: FastifyRequest, reply: FastifyReply) {
     const token = randomBytes(32).toString('base64url')
-    await db.insert(sessions).values({
-      digest: digest(token),
-      userId: user.id,
-      expiresAt: new Date(Date.now() + sessionAge * 1000),
-    })
+    await db
+      .insert(sessions)
+      .values({
+        digest: digest(token),
+        userId: user.id,
+        expiresAt: new Date(Date.now() + sessionAge * 1000),
+      })
     reply.setCookie(key, token, {
       httpOnly: true,
       sameSite: 'lax',
@@ -72,18 +73,7 @@ export async function api(
       .code(code)
       .send({ error: code >= 500 ? 'The workspace could not complete this request.' : err.message })
   })
-  const queue = await startVideoQueue(db, env)
-  app.addHook('onClose', queue.stop)
-  await queue.markFailedJobs()
-  app.get('/videos', async (req) => {
-    const user = await currentUser(req)
-    if (!user) throw fail(401, 'Sign in to access your clips.')
-    const rows = await db
-      .select({ id: videos.id, title: videos.title, status: videos.status })
-      .from(videos)
-      .where(eq(videos.ownerId, user.id))
-    return { videos: rows }
-  })
+  await registerVideos(app, db, env, currentUser)
   app.get('/health', async (_req, reply) => {
     reply.header('Access-Control-Allow-Origin', '*')
     const [row] = await db
