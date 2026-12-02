@@ -1,0 +1,1 @@
+ALTER TABLE "audio_assets" ADD COLUMN "content_type" text DEFAULT 'audio/mpeg' NOT NULL;

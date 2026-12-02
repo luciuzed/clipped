@@ -13,7 +13,7 @@ import { Film, Folder, LogOut, Settings2 } from 'lucide-react'
 import type { Viewer } from '@clipped/shared/types'
 import { Account } from './Account'
 import { Landing } from './Landing'
-
+import { Library } from './Library'
 import { Settings } from './Settings'
 import { request, workspace } from './client'
 import './style.css'
@@ -116,10 +116,7 @@ function App() {
                 path="/"
                 element={
                   user ? (
-                    <section>
-                      <h1>Your clip library</h1>
-                      <p>Signed in as {user.username}</p>
-                    </section>
+                    <Library key={user.id} viewerId={user.id} publicUrl={state.publicUrl} />
                   ) : (
                     <Navigate to={entry} replace />
                   )
