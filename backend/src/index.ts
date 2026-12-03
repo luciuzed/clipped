@@ -11,6 +11,7 @@ import postgres from 'postgres'
 import { api } from './api.js'
 import { createSessionAuth } from './auth.js'
 import { readConfig } from './config.js'
+import { registerWatch } from './watch.js'
 import { settings } from './schema.js'
 
 const serverRoute = /^\/(?:api|v|g|media)(?:\/|$)/
@@ -100,6 +101,9 @@ async function main() {
         vite.transformIndexHtml(req.url, await readFile(resolve('frontend/index.html'), 'utf8'))
       app.addHook('onClose', () => vite.close())
     }
+    await app.register(async (scope) =>
+      registerWatch(scope, db, env.DATA_DIR, auth.currentUser, renderHtml),
+    )
     app.all('/api/*', async (_req, reply) => reply.code(404).send({ error: 'Unknown API route.' }))
     await app.listen({ port: env.PORT, host: env.HOST })
     if (!state.initialized) {

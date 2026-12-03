@@ -15,6 +15,7 @@ import { Account } from './Account'
 import { Landing } from './Landing'
 import { Library } from './Library'
 import { Settings } from './Settings'
+import { WatchPage } from './WatchPage'
 import { request, workspace } from './client'
 import './style.css'
 
@@ -51,8 +52,11 @@ function Sidebar({ role }: { role: Viewer['role'] }) {
 }
 
 function App() {
+  const watchSlug = useMatch('/v/:slug')?.params.slug
+
   const home = useMatch('/')
   const welcome = useMatch('/welcome')
+  const publicPage = Boolean(watchSlug)
   const query = useQuery(workspace)
   const queries = useQueryClient()
   const logout = useMutation({
@@ -60,6 +64,7 @@ function App() {
     onSuccess: () => {
       queries.setQueryData(workspace.queryKey, (state) => state && { ...state, user: null })
       queries.removeQueries({ queryKey: ['videos'] })
+      queries.removeQueries({ queryKey: ['watch'] })
       return queries.invalidateQueries({ queryKey: workspace.queryKey })
     },
   })
@@ -75,7 +80,7 @@ function App() {
     <>
       <header className="site-header">
         <div className="bar">
-          <Brand fullPage={false} />
+          <Brand fullPage={publicPage} />
           <div className="account-controls">
             {user && (
               <button
@@ -93,86 +98,93 @@ function App() {
           </div>
         </div>
       </header>
-      <div className={user ? 'workspace-shell' : undefined}>
-        {user && <Sidebar role={user.role} />}
-        <main>
+      {publicPage ? (
+        <main className="watch-page">
           {logout.error && <p role="alert">{logout.error.message}</p>}
-          {query.isError ? (
-            <section className="panel account">
-              <title>Workspace unavailable | Clipped</title>
-              <h1>Workspace unavailable</h1>
-              <p role="alert">{query.error.message}</p>
-              <button className="button" onClick={() => query.refetch()}>
-                Try again
-              </button>
-            </section>
-          ) : !state ? (
-            <p className="account" role="status">
-              Opening workspace…
-            </p>
-          ) : (
-            <Routes>
-              <Route
-                path="/"
-                element={
-                  user ? (
-                    <Library key={user.id} viewerId={user.id} publicUrl={state.publicUrl} />
-                  ) : (
-                    <Navigate to={entry} replace />
-                  )
-                }
-              />
-              <Route
-                path="/setup"
-                element={
-                  state.needsSetup ? (
-                    <Account key="setup" mode="setup" state={state} />
-                  ) : (
-                    <Navigate to="/" replace />
-                  )
-                }
-              />
-              <Route
-                path="/login"
-                element={
-                  user || state.needsSetup ? (
-                    <Navigate to="/" replace />
-                  ) : (
-                    <Account key="login" mode="login" state={state} />
-                  )
-                }
-              />
-              <Route
-                path="/register"
-                element={
-                  user || state.needsSetup || !state.allowSignups ? (
-                    <Navigate to="/" replace />
-                  ) : (
-                    <Account key="register" mode="register" state={state} />
-                  )
-                }
-              />
-              <Route
-                path="/settings"
-                element={
-                  user?.role === 'admin' ? <Settings state={state} /> : <Navigate to="/" replace />
-                }
-              />
-              <Route
-                path="*"
-                element={
-                  <section className="panel account">
-                    <title>Page not found | Clipped</title>
-                    <meta name="description" content="This page could not be found in Clipped." />
-                    <h1>Page not found</h1>
-                    <Link to="/">Return to workspace</Link>
-                  </section>
-                }
-              />
-            </Routes>
-          )}
+          {watchSlug && <WatchPage slug={watchSlug} viewerKey={user?.id ?? 'guest'} />}
         </main>
-      </div>
+      ) : (
+        <div className={user ? 'workspace-shell' : undefined}>
+          {user && <Sidebar role={user.role} />}
+          <main>
+            {logout.error && <p role="alert">{logout.error.message}</p>}
+            {query.isError ? (
+              <section className="panel account">
+                <title>Workspace unavailable | Clipped</title>
+                <h1>Workspace unavailable</h1>
+                <p role="alert">{query.error.message}</p>
+                <button className="button" onClick={() => query.refetch()}>
+                  Try again
+                </button>
+              </section>
+            ) : !state ? (
+              <p className="account" role="status">
+                Opening workspace…
+              </p>
+            ) : (
+              <Routes>
+                <Route
+                  path="/"
+                  element={
+                    user ? (
+                      <Library key={user.id} viewerId={user.id} publicUrl={state.publicUrl} />
+                    ) : (
+                      <Navigate to={entry} replace />
+                    )
+                  }
+                />
+                <Route
+                  path="/setup"
+                  element={
+                    state.needsSetup ? (
+                      <Account key="setup" mode="setup" state={state} />
+                    ) : (
+                      <Navigate to="/" replace />
+                    )
+                  }
+                />
+                <Route
+                  path="/login"
+                  element={
+                    user || state.needsSetup ? (
+                      <Navigate to="/" replace />
+                    ) : (
+                      <Account key="login" mode="login" state={state} />
+                    )
+                  }
+                />
+                <Route
+                  path="/register"
+                  element={
+                    user || state.needsSetup || !state.allowSignups ? (
+                      <Navigate to="/" replace />
+                    ) : (
+                      <Account key="register" mode="register" state={state} />
+                    )
+                  }
+                />
+                <Route
+                  path="/settings"
+                  element={
+                    user?.role === 'admin' ? <Settings state={state} /> : <Navigate to="/" replace />
+                  }
+                />
+                <Route
+                  path="*"
+                  element={
+                    <section className="panel account">
+                      <title>Page not found | Clipped</title>
+                      <meta name="description" content="This page could not be found in Clipped." />
+                      <h1>Page not found</h1>
+                      <Link to="/">Return to workspace</Link>
+                    </section>
+                  }
+                />
+              </Routes>
+            )}
+          </main>
+        </div>
+      )}
     </>
   )
 }

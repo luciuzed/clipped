@@ -1,3 +1,9 @@
+export function clipShareUrl(publicUrl: string, slug: string, version: number) {
+  const url = new URL('/v/' + encodeURIComponent(slug), publicUrl)
+  if (version > 1) url.searchParams.set('v', String(version))
+  return url.toString()
+}
+
 export function needsPublicHttps(address: string) {
   const url = URL.parse(address)
   if (!url || url.protocol !== 'https:') return true
