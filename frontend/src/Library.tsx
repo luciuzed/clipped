@@ -42,6 +42,7 @@ function ClipCard({
   const uploadingHere = clip.status === 'uploading' && activeTransfer
   const canResume = clip.status === 'uploading' && !activeTransfer
   const canRetry = clip.status === 'failed'
+  const canEditDetails = clip.status !== 'uploading'
   const canDelete = clip.status !== 'processing' && clip.editStatus !== 'rendering' && !uploadingHere
   const shareUrl =
     isReady && clip.access === 'link' ? clipShareUrl(publicUrl, clip.slug, clip.version) : null
@@ -127,8 +128,19 @@ function ClipCard({
                 )}
               </div>
             )}
-            {canDelete && (
+            {(canEditDetails || canDelete) && (
               <div className="clip-card-secondary-actions">
+                {canEditDetails && (
+                  <button
+                    type="button"
+                    className="button clip-action-icon"
+                    aria-label={`Edit ${clip.title}`}
+                    title="Edit details"
+                    onClick={() => onAction('edit')}
+                  >
+                    <Pencil size={16} aria-hidden="true" />
+                  </button>
+                )}
                 {canDelete && (
                   <button
                     type="button"
@@ -147,6 +159,66 @@ function ClipCard({
         )}
       </div>
     </article>
+  )
+}
+
+function EditClip({
+  clip,
+  groups,
+  onSaved,
+  onClose,
+}: {
+  clip: Clip
+  groups: GroupSummary[]
+  onSaved: (clip: Clip) => void
+  onClose: () => void
+}) {
+  const [details, setDetails] = useState({
+    title: clip.title,
+    description: clip.description,
+    access: clip.access,
+  })
+  const [groupId, setGroupId] = useState(clip.groupId ?? '')
+  const save = useMutation({
+    mutationFn: () =>
+      request<Clip>(`videos/${clip.id}`, 'PATCH', {
+        ...details,
+        groupId: groupId === (clip.groupId ?? '') ? undefined : groupId || null,
+      }),
+    onSuccess: (updated) => {
+      onSaved(updated)
+      onClose()
+    },
+  })
+  return (
+    <ClipModal
+      title="Edit video details"
+      closeLabel="Close editor"
+      onDismiss={() => {
+        if (!save.isPending) onClose()
+      }}
+    >
+      <form
+        onSubmit={(event) => {
+          event.preventDefault()
+          save.mutate()
+        }}
+      >
+        <fieldset disabled={save.isPending}>
+          <ClipFields
+            details={details}
+            onChange={(value) => {
+              save.reset()
+              setDetails(value)
+            }}
+          />
+          {save.error && <p role="alert">{save.error.message}</p>}
+          <button type="submit" className="button clip-block-button">
+            {save.isPending ? 'Saving…' : 'Save details'}
+          </button>
+        </fieldset>
+      </form>
+    </ClipModal>
   )
 }
 
@@ -327,6 +399,9 @@ export function Library({ viewerId, publicUrl }: { viewerId: string; publicUrl: 
         />
       )}
       {dialog?.action === 'play' && <PlayClip clip={dialog.clip} onClose={close} />}
+      {dialog?.action === 'edit' && (
+        <EditClip clip={dialog.clip} groups={[]} onSaved={received} onClose={close} />
+      )}
       {dialog?.action === 'delete' && (
         <DeleteClip clip={dialog.clip} onDeleted={refresh} onClose={close} />
       )}
