@@ -98,6 +98,16 @@ function ClipCard({
           <div className="clip-card-actions">
             {(isReady || canResume || canRetry) && (
               <div className="clip-card-primary-actions">
+                {isReady && (
+                  <button
+                    type="button"
+                    className="button"
+                    aria-label={`Play ${clip.title}`}
+                    onClick={() => onAction('play')}
+                  >
+                    <Play size={16} aria-hidden="true" /> Play
+                  </button>
+                )}
                 {shareUrl && <CopyLinkButton href={shareUrl} />}
                 {canResume && (
                   <button type="button" className="button" onClick={() => onAction('resume')}>
@@ -182,6 +192,26 @@ function DeleteClip({
           {remove.isPending ? 'Deleting…' : 'Delete video'}
         </button>
       </div>
+    </ClipModal>
+  )
+}
+
+function PlayClip({ clip, onClose }: { clip: Clip; onClose: () => void }) {
+  const [failed, setFailed] = useState(false)
+  return (
+    <ClipModal title={clip.title} closeLabel="Close player" onDismiss={onClose}>
+      <video
+        className="clip-player"
+        aria-label={clip.title}
+        controls
+        playsInline
+        preload="metadata"
+        poster={`/api/videos/${clip.id}/thumbnail`}
+        src={`/api/videos/${clip.id}/preview`}
+        onError={() => setFailed(true)}
+      />
+      {failed && <p role="alert">The video could not play. Close the player and try again.</p>}
+      {clip.description && <p className="clip-player-description">{clip.description}</p>}
     </ClipModal>
   )
 }
@@ -296,6 +326,7 @@ export function Library({ viewerId, publicUrl }: { viewerId: string; publicUrl: 
           onClose={close}
         />
       )}
+      {dialog?.action === 'play' && <PlayClip clip={dialog.clip} onClose={close} />}
       {dialog?.action === 'delete' && (
         <DeleteClip clip={dialog.clip} onDeleted={refresh} onClose={close} />
       )}
