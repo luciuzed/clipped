@@ -3,6 +3,7 @@ import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { clipShareUrl, needsPublicHttps } from '@clipped/shared/links'
 import type { Viewer, WatchClip } from '@clipped/shared/types'
+import { findPublicGroup, findPublicWatchGroup } from './groups.js'
 import { settings, users, videos } from './schema.js'
 
 const slugPattern = /^(?:[A-Za-z0-9_-]{12}|[A-Za-z0-9_-]{16})$/
@@ -193,6 +194,10 @@ export async function registerWatch(
     const clip = await visibleClip(req)
     if (!clip) return reply.code(404).send(notFound)
     const ready = clip.status === 'ready'
+    const group =
+      ready && clip.access === 'link' && clip.groupId
+        ? await findPublicWatchGroup(db, clip.groupId, clip.slug)
+        : undefined
     const result: WatchClip = {
       slug: clip.slug,
       title: clip.title,
@@ -207,8 +212,35 @@ export async function registerWatch(
         ready && clip.access === 'link' ? clipShareUrl(clip.publicUrl, clip.slug, clip.version) : null,
       videoUrl: ready && clip.basePath ? mediaPath(clip, 'video.mp4') : null,
       thumbnailUrl: ready && clip.thumbPath ? mediaPath(clip, 'thumbnail.jpg') : null,
+      ...(group && { group }),
     }
     return result
+  })
+
+  app.get<{ Params: { slug: string } }>('/g/:slug', async (req, reply) => {
+    const group = await findPublicGroup(db, req.params.slug)
+    const tags = [`<title>${escapeHtml(group?.name ?? 'Group unavailable')} | Clipped</title>`]
+    if (group) {
+      const url = new URL('/g/' + group.slug, group.publicUrl).href
+      tags.push(
+        `<link rel="canonical" href="${escapeHtml(url)}">`,
+        meta('property', 'og:site_name', 'Clipped'),
+        meta('property', 'og:type', 'website'),
+        meta('property', 'og:title', metadataText(group.name, 70)),
+        meta('property', 'og:url', url),
+      )
+    }
+    return reply
+      .code(group ? 200 : 404)
+      .type('text/html; charset=utf-8')
+      .send(injectMetadata(await renderHtml(req), tags.join('\n')))
+  })
+
+  app.get<{ Params: { slug: string } }>('/api/public-groups/:slug', async (req, reply) => {
+    const group = await findPublicGroup(db, req.params.slug)
+    if (!group) return reply.code(404).send({ error: 'Group unavailable.' })
+    const { slug, name, uploader, clips } = group
+    return { slug, name, uploader, clips }
   })
 
   for (const [file, field, type] of mediaFiles) {

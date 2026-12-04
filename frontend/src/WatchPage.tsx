@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Clapperboard } from 'lucide-react'
 import type { WatchClip } from '@clipped/shared/types'
 import { request, RequestError } from './client'
+import { GroupRecommendations } from './Groups'
 import { CopyLinkButton } from './sharing'
 
 const dateLabel = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
@@ -119,5 +120,12 @@ export function WatchPage({ slug, viewerKey }: { slug: string; viewerKey: string
       </div>
     </article>
   )
-  return content
+  return clip.group ? (
+    <div className="watch-group-layout">
+      {content}
+      <GroupRecommendations group={clip.group} currentSlug={clip.slug} />
+    </div>
+  ) : (
+    content
+  )
 }

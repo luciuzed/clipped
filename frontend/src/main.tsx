@@ -12,6 +12,7 @@ import { BrowserRouter, Link, Navigate, NavLink, Route, Routes, useMatch } from 
 import { Film, Folder, LogOut, Settings2 } from 'lucide-react'
 import type { Viewer } from '@clipped/shared/types'
 import { Account } from './Account'
+import { GroupManager, Groups, PublicGroupPage } from './Groups'
 import { Landing } from './Landing'
 import { Library } from './Library'
 import { Settings } from './Settings'
@@ -40,6 +41,10 @@ function Sidebar({ role }: { role: Viewer['role'] }) {
           <Film size={18} aria-hidden="true" />
           <span>Library</span>
         </NavLink>
+        <NavLink to="/groups">
+          <Folder size={18} aria-hidden="true" />
+          <span>Groups</span>
+        </NavLink>
         {role === 'admin' && (
           <NavLink to="/settings" aria-label="Workspace settings">
             <Settings2 size={18} aria-hidden="true" />
@@ -53,10 +58,10 @@ function Sidebar({ role }: { role: Viewer['role'] }) {
 
 function App() {
   const watchSlug = useMatch('/v/:slug')?.params.slug
-
+  const groupSlug = useMatch('/g/:slug')?.params.slug
   const home = useMatch('/')
   const welcome = useMatch('/welcome')
-  const publicPage = Boolean(watchSlug)
+  const publicPage = Boolean(watchSlug || groupSlug)
   const query = useQuery(workspace)
   const queries = useQueryClient()
   const logout = useMutation({
@@ -64,6 +69,7 @@ function App() {
     onSuccess: () => {
       queries.setQueryData(workspace.queryKey, (state) => state && { ...state, user: null })
       queries.removeQueries({ queryKey: ['videos'] })
+      queries.removeQueries({ queryKey: ['groups'] })
       queries.removeQueries({ queryKey: ['watch'] })
       return queries.invalidateQueries({ queryKey: workspace.queryKey })
     },
@@ -101,7 +107,11 @@ function App() {
       {publicPage ? (
         <main className="watch-page">
           {logout.error && <p role="alert">{logout.error.message}</p>}
-          {watchSlug && <WatchPage slug={watchSlug} viewerKey={user?.id ?? 'guest'} />}
+          {watchSlug ? (
+            <WatchPage slug={watchSlug} viewerKey={user?.id ?? 'guest'} />
+          ) : (
+            groupSlug && <PublicGroupPage slug={groupSlug} />
+          )}
         </main>
       ) : (
         <div className={user ? 'workspace-shell' : undefined}>
@@ -128,6 +138,22 @@ function App() {
                   element={
                     user ? (
                       <Library key={user.id} viewerId={user.id} publicUrl={state.publicUrl} />
+                    ) : (
+                      <Navigate to={entry} replace />
+                    )
+                  }
+                />
+                <Route
+                  path="/groups"
+                  element={
+                    user ? <Groups key={user.id} viewerId={user.id} /> : <Navigate to={entry} replace />
+                  }
+                />
+                <Route
+                  path="/groups/:id"
+                  element={
+                    user ? (
+                      <GroupManager key={user.id} viewerId={user.id} publicUrl={state.publicUrl} />
                     ) : (
                       <Navigate to={entry} replace />
                     )
