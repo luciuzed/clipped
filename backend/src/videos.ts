@@ -9,6 +9,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import type { Clip, Viewer } from '@clipped/shared/types'
 import type { Config } from './config.js'
+import { resolveGroupPosition } from './groups.js'
 import { clipPaths, readDiscordDimensions } from './media.js'
 import { audioAssets, users, videos } from './schema.js'
 import { mib, startVideoQueue } from './video-queue.js'
@@ -21,6 +22,7 @@ const details = z
     title: z.string().trim().min(1).max(200).refine(withoutNull, 'Use a valid title.'),
     description: z.string().trim().max(2000).refine(withoutNull, 'Use a valid description.'),
     access,
+    groupId: z.uuid().nullable(),
   })
   .partial()
   .refine((value) => Object.keys(value).length > 0, 'Provide the details to change.')
@@ -41,6 +43,7 @@ const reservation = z.object({
   size: z.int().positive('Choose a video file that is not empty.'),
   lastModified: z.int().nonnegative(),
   access: access.default('link'),
+  groupId: z.uuid().nullable().optional(),
 })
 const tusVersion = '1.0.0'
 const maxChunk = 50 * mib
@@ -230,12 +233,15 @@ export async function registerVideos(
       return reply.code(507).send({ error: 'There is not enough disk space to accept this video.' })
     }
     const row = await db.transaction(async (tx) => {
+      const groupPosition = input.groupId ? await resolveGroupPosition(tx, user.id, input.groupId) : null
       const [created] = await tx
         .insert(videos)
         .values({
           ownerId: user.id,
           slug: randomBytes(9).toString('base64url'),
           access: input.access,
+          groupId: input.groupId ?? null,
+          groupPosition,
           title: input.filename.trim().slice(0, 200).trimEnd(),
           sourceFilename: input.filename,
           sourceSize: input.size,
@@ -250,9 +256,32 @@ export async function registerVideos(
   })
 
   app.patch('/videos/:id', async (req) => {
-    const { filter } = await owned(req)
-    const input = details.parse(req.body)
+    const { filter, ownerId } = await owned(req)
+    const { groupId, ...input } = details.parse(req.body)
     const update = { ...input, version: sql`${videos.version} + 1` }
+    if (groupId !== undefined) {
+      return db.transaction(async (tx) => {
+        await tx.select({ id: users.id }).from(users).where(eq(users.id, ownerId)).for('update')
+        const [current] = await tx
+          .select({ groupId: videos.groupId, groupPosition: videos.groupPosition })
+          .from(videos)
+          .where(filter)
+          .for('update')
+        if (!current) throw fail(404, 'Clip not found.')
+        const groupPosition =
+          groupId === current.groupId
+            ? current.groupPosition
+            : groupId
+              ? await resolveGroupPosition(tx, ownerId, groupId)
+              : null
+        const [row] = await tx
+          .update(videos)
+          .set({ ...update, groupId, groupPosition })
+          .where(filter)
+          .returning()
+        return clip(row)
+      })
+    }
     const [row] = await db.update(videos).set(update).where(filter).returning()
     if (!row) throw fail(404, 'Clip not found.')
     return clip(row)

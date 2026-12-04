@@ -7,6 +7,7 @@ import { z } from 'zod'
 import type { Viewer, Workspace } from '@clipped/shared/types'
 import { type createSessionAuth, sessionCookie as key, viewerColumns as columns } from './auth.js'
 import { origin, type Config } from './config.js'
+import { registerGroups } from './groups.js'
 import { acceptsWriteOrigin } from './request-origin.js'
 import { sessions, settings, users } from './schema.js'
 import { registerVideos } from './videos.js'
@@ -74,6 +75,7 @@ export async function api(
       .send({ error: code >= 500 ? 'The workspace could not complete this request.' : err.message })
   })
   await registerVideos(app, db, env, currentUser)
+  await registerGroups(app, db, currentUser)
   app.get('/health', async (_req, reply) => {
     reply.header('Access-Control-Allow-Origin', '*')
     const [row] = await db
