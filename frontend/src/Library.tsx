@@ -212,6 +212,14 @@ function EditClip({
               setDetails(value)
             }}
           />
+          <GroupField
+            groupId={groupId}
+            groups={groups}
+            onChange={(value) => {
+              save.reset()
+              setGroupId(value)
+            }}
+          />
           {save.error && <p role="alert">{save.error.message}</p>}
           <button type="submit" className="button clip-block-button">
             {save.isPending ? 'Saving…' : 'Save details'}
@@ -306,6 +314,11 @@ export function Library({ viewerId, publicUrl }: { viewerId: string; publicUrl: 
         ? 1000
         : false,
   })
+  const groupList = useQuery({
+    queryKey: ['groups', viewerId],
+    queryFn: () => request<{ groups: GroupSummary[] }>('groups'),
+    enabled: dialog?.action === 'new' || dialog?.action === 'edit',
+  })
   const clips = query.data?.videos ?? []
   const pendingUpload = clips.some((clip) => clip.status === 'uploading')
   const close = () => {
@@ -391,7 +404,7 @@ export function Library({ viewerId, publicUrl }: { viewerId: string; publicUrl: 
           clips={clips}
           publicUrl={publicUrl}
           maxUploadBytes={query.data.maxUploadBytes}
-          groups={[]}
+          groups={groupList.data?.groups ?? []}
           onClipChange={received}
           onTransferChange={setActiveTransfer}
           onRefresh={refresh}
@@ -400,7 +413,12 @@ export function Library({ viewerId, publicUrl }: { viewerId: string; publicUrl: 
       )}
       {dialog?.action === 'play' && <PlayClip clip={dialog.clip} onClose={close} />}
       {dialog?.action === 'edit' && (
-        <EditClip clip={dialog.clip} groups={[]} onSaved={received} onClose={close} />
+        <EditClip
+          clip={dialog.clip}
+          groups={groupList.data?.groups ?? []}
+          onSaved={received}
+          onClose={close}
+        />
       )}
       {dialog?.action === 'delete' && (
         <DeleteClip clip={dialog.clip} onDeleted={refresh} onClose={close} />

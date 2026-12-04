@@ -232,6 +232,7 @@ export function UploadDialog({
           }}
         />
       )}
+      {!clip && !transferring && <GroupField groupId={groupId} groups={groups} onChange={setGroupId} />}
       {canSelect && (!clip || !source) && (
         <div
           className={dragging ? 'upload-drop is-dragging' : 'upload-drop'}
