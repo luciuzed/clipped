@@ -9,6 +9,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import type { Clip, Viewer } from '@clipped/shared/types'
 import type { Config } from './config.js'
+import { registerEditor } from './editor.js'
 import { resolveGroupPosition } from './groups.js'
 import { clipPaths, readDiscordDimensions } from './media.js'
 import { audioAssets, users, videos } from './schema.js'
@@ -342,6 +343,7 @@ export async function registerVideos(
         .sendFile(path, { cacheControl: false })
     })
   }
+  await app.register(async (scope) => registerEditor(scope, db, env, currentUser, queue))
 
   app.route({
     method: ['POST', 'HEAD', 'PATCH', 'OPTIONS'],
