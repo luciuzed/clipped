@@ -3,15 +3,27 @@ import { rm } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { and, eq, lt, or, sql } from 'drizzle-orm'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
+
 import { fromDrizzle, PgBoss } from 'pg-boss'
+import type { VideoEdit } from '@clipped/shared/types'
 import type { Config } from './config.js'
+import { editMediaPaths, renderVideoEdit } from './edit-media.js'
 import { MediaError, processVideo } from './media.js'
-import { videos } from './schema.js'
+import { audioAssets, videos } from './schema.js'
 
 type Transaction = Parameters<Parameters<PostgresJsDatabase['transaction']>[0]>[0]
 type VideoJob = { videoId: string; operation?: 'edit' }
 const queueName = 'process-video'
 export const mib = 1024 * 1024
+
+export async function removeRenderedFiles(dataDir: string, videoId: string, renderId: string) {
+  const paths = editMediaPaths(videoId, renderId)
+  await Promise.all(
+    [paths.outputPath, paths.thumbPath, paths.discordPath].map((path) =>
+      rm(resolve(dataDir, path), { force: true }),
+    ),
+  )
+}
 
 export async function startVideoQueue(db: PostgresJsDatabase, env: Config) {
   const boss = new PgBoss({ connectionString: env.DATABASE_URL })
@@ -21,6 +33,66 @@ export async function startVideoQueue(db: PostgresJsDatabase, env: Config) {
   const limits = {
     durationSeconds: env.MAX_DURATION_MIN * 60,
     discordBytes: Math.floor(env.DISCORD_EMBED_MAX_MB * mib),
+  }
+
+  async function renderEdit(videoId: string, jobId: string, signal: AbortSignal) {
+    const current = and(
+      eq(videos.id, videoId),
+      eq(videos.jobId, jobId),
+      eq(videos.editStatus, 'rendering'),
+    )
+    const [video] = await db.select().from(videos).where(current)
+    if (!video?.pendingEdit) return
+    const edit = video.pendingEdit
+    const [audio] = edit.audio
+      ? await db
+          .select({ path: audioAssets.path })
+          .from(audioAssets)
+          .where(and(eq(audioAssets.videoId, videoId), eq(audioAssets.id, edit.audio.assetId)))
+      : []
+    let result: Awaited<ReturnType<typeof renderVideoEdit>>
+    try {
+      if (edit.audio && !audio) throw new MediaError('The added audio is no longer available.')
+      result = await renderVideoEdit(
+        env.DATA_DIR,
+        limits,
+        { id: videoId, renderId: jobId, edit, audioPath: audio?.path ?? null },
+        signal,
+        (progress) =>
+          db
+            .update(videos)
+            .set({ editProgress: progress })
+            .where(and(current, lt(videos.editProgress, progress))),
+      )
+    } catch (error) {
+      signal.throwIfAborted()
+      if (!(error instanceof MediaError)) throw error
+      await db
+        .update(videos)
+        .set({ editStatus: 'failed', editError: error.message, updatedAt: new Date() })
+        .where(current)
+      return
+    }
+    signal.throwIfAborted()
+    const [published] = await db
+      .update(videos)
+      .set({
+        ...result,
+        outputId: jobId,
+        editStatus: 'idle',
+        editProgress: 100,
+        editJson: edit,
+        pendingEdit: null,
+        version: sql`${videos.version} + 1`,
+        updatedAt: new Date(),
+      })
+      .where(current)
+      .returning({ id: videos.id })
+    const obsolete = published ? video.outputId : jobId
+    if (obsolete)
+      await removeRenderedFiles(env.DATA_DIR, videoId, obsolete).catch((err) =>
+        console.warn('Could not remove the old render', err.message),
+      )
   }
 
   async function send(tx: Transaction, videoId: string, operation?: 'edit') {
@@ -46,6 +118,7 @@ export async function startVideoQueue(db: PostgresJsDatabase, env: Config) {
       queueName,
       { localConcurrency: 1, pollingIntervalSeconds: 1 },
       async ([job]) => {
+        if (job.data.operation === 'edit') return renderEdit(job.data.videoId, job.id, job.signal)
         const current = and(
           eq(videos.id, job.data.videoId),
           eq(videos.jobId, job.id),
@@ -102,6 +175,22 @@ export async function startVideoQueue(db: PostgresJsDatabase, env: Config) {
           status: 'processing',
           progress: 0,
           error: null,
+          jobId,
+          updatedAt: new Date(),
+        })
+        .where(eq(videos.id, videoId))
+        .returning()
+      return video
+    },
+    async enqueueEdit(tx: Transaction, videoId: string, pendingEdit: VideoEdit) {
+      const jobId = await send(tx, videoId, 'edit')
+      const [video] = await tx
+        .update(videos)
+        .set({
+          editStatus: 'rendering',
+          editProgress: 0,
+          editError: null,
+          pendingEdit,
           jobId,
           updatedAt: new Date(),
         })
