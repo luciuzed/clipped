@@ -15,7 +15,7 @@
     "build": "npm run typecheck && vite build --config frontend/vite.config.ts && tsc -p backend/tsconfig.build.json",
     "start": "node backend/dist/index.js --built",
     "typecheck": "tsc -p frontend && tsc -p backend",
-    "test": "vitest run backend/test"
+    "test": "vitest run"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
