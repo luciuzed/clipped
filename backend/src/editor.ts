@@ -210,4 +210,93 @@ export async function registerEditor(
     }
     return editorClip(result.restored, await assets(id))
   })
+
+  app.addContentTypeParser(
+    'application/octet-stream',
+    { parseAs: 'buffer', bodyLimit: audioLimit },
+    (_req, body, done) => done(null, body),
+  )
+  app.post(
+    '/videos/:id/audio',
+    {
+      bodyLimit: audioLimit,
+      onRequest: async (req) => {
+        await owned(req)
+      },
+    },
+    async (req, reply) => {
+      const { id, condition } = await owned(req)
+      const { filename } = z
+        .object({
+          filename: z
+            .string()
+            .trim()
+            .min(1)
+            .max(255)
+            .refine((name) => !name.includes(String.fromCharCode(0))),
+        })
+        .parse(req.query)
+      if (!Buffer.isBuffer(req.body) || !req.body.length)
+        throw fail(400, 'Choose an audio file that is not empty.')
+      const [video] = await db.select().from(videos).where(condition)
+      requireSource(video)
+      const assetId = randomUUID()
+      const path = 'audio/' + id + '-' + assetId
+      const temporary = resolve(env.DATA_DIR, 'tmp', 'audio-' + assetId)
+      const destination = resolve(env.DATA_DIR, path)
+      await writeFile(temporary, req.body, { flag: 'wx' })
+      let saved = false
+      try {
+        const { durationMs, contentType } = await probeAudio(
+          temporary,
+          AbortSignal.timeout(45000),
+        ).catch((error) => {
+          if (error instanceof MediaError) throw fail(400, error.message)
+          throw error
+        })
+        const asset = await db.transaction(async (tx) => {
+          const [locked] = await tx.select().from(videos).where(condition).for('update')
+          requireSource(locked)
+          const [total] = await tx
+            .select({ count: sql<number>`count(*)::int` })
+            .from(audioAssets)
+            .where(eq(audioAssets.videoId, id))
+          if (total.count >= assetLimit)
+            throw fail(
+              409,
+              'This video already has 10 audio files. Remove an unused one before adding more.',
+            )
+          await rename(temporary, destination)
+          const [created] = await tx
+            .insert(audioAssets)
+            .values({ id: assetId, videoId: id, path, filename, contentType, durationMs })
+            .returning(assetFields)
+          return created
+        })
+        saved = true
+        return reply.code(201).send(asset)
+      } finally {
+        await rm(temporary, { force: true })
+        if (!saved) await rm(destination, { force: true })
+      }
+    },
+  )
+
+  app.delete('/videos/:id/audio/:assetId', async (req, reply) => {
+    const { id, condition } = await owned(req)
+    const { assetId } = audioParams.parse(req.params)
+    await db.transaction(async (tx) => {
+      const [video] = await tx.select().from(videos).where(condition).for('update')
+      requireSource(video)
+      if (video.editJson?.audio?.assetId === assetId || video.pendingEdit?.audio?.assetId === assetId) {
+        throw fail(409, 'Remove this audio from the edit and save it before deleting the file.')
+      }
+      const filter = and(eq(audioAssets.videoId, id), eq(audioAssets.id, assetId))
+      const [asset] = await tx.select().from(audioAssets).where(filter)
+      if (!asset) throw fail(404, 'Audio file not found.')
+      await rm(resolve(env.DATA_DIR, asset.path), { force: true })
+      await tx.delete(audioAssets).where(filter)
+    })
+    return reply.code(204).send()
+  })
 }
