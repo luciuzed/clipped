@@ -12,6 +12,7 @@ import { BrowserRouter, Link, Navigate, NavLink, Route, Routes, useMatch } from 
 import { Film, Folder, LogOut, Settings2 } from 'lucide-react'
 import type { Viewer } from '@clipped/shared/types'
 import { Account } from './Account'
+import { Editor } from './Editor'
 import { GroupManager, Groups, PublicGroupPage } from './Groups'
 import { Landing } from './Landing'
 import { Library } from './Library'
@@ -70,6 +71,7 @@ function App() {
       queries.setQueryData(workspace.queryKey, (state) => state && { ...state, user: null })
       queries.removeQueries({ queryKey: ['videos'] })
       queries.removeQueries({ queryKey: ['groups'] })
+      queries.removeQueries({ queryKey: ['clip-editor'] })
       queries.removeQueries({ queryKey: ['watch'] })
       return queries.invalidateQueries({ queryKey: workspace.queryKey })
     },
@@ -157,6 +159,12 @@ function App() {
                     ) : (
                       <Navigate to={entry} replace />
                     )
+                  }
+                />
+                <Route
+                  path="/videos/:id/edit"
+                  element={
+                    user ? <Editor key={user.id} viewerId={user.id} /> : <Navigate to={entry} replace />
                   }
                 />
                 <Route

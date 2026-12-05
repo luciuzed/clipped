@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-
-import { Check, Clapperboard, Pencil, Play, Plus, RotateCcw, Trash2 } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { Check, Clapperboard, Pencil, Play, Plus, RotateCcw, Scissors, Trash2 } from 'lucide-react'
 import { clipShareUrl, needsPublicHttps } from '@clipped/shared/links'
 import type { Clip, GroupSummary } from '@clipped/shared/types'
 import { ClipFields, ClipModal, ClipProgress, GroupField } from './clip-controls'
@@ -130,6 +130,16 @@ function ClipCard({
             )}
             {(canEditDetails || canDelete) && (
               <div className="clip-card-secondary-actions">
+                {isReady && (
+                  <Link
+                    className="button clip-action-icon"
+                    to={`/videos/${clip.id}/edit`}
+                    aria-label={`Edit video ${clip.title}`}
+                    title="Edit video"
+                  >
+                    <Scissors size={16} aria-hidden="true" />
+                  </Link>
+                )}
                 {canEditDetails && (
                   <button
                     type="button"
