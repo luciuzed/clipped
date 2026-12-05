@@ -1,11 +1,142 @@
 import { useEffect, useEffectEvent, useImperativeHandle, useRef, useState } from 'react'
-import type { CSSProperties, PointerEvent, Ref } from 'react'
+import type { CSSProperties, KeyboardEvent, PointerEvent, Ref } from 'react'
 import { Pause, Play } from 'lucide-react'
 import type { EditorClip, VideoEdit } from '@clipped/shared/types'
 import { clamp, editTime, outputLength, pointAt } from './edit-model'
 import type { Crop } from './edit-model'
 
 export type PreviewControls = { seek: (ms: number) => void; pause: () => void }
+
+function readArrowKey(event: KeyboardEvent) {
+  let step = 0.01
+  if (event.shiftKey) step = 0.05
+  let moveX = 0
+  let moveY = 0
+
+  if (event.key === 'ArrowLeft') moveX = -step
+  else if (event.key === 'ArrowRight') moveX = step
+  else if (event.key === 'ArrowUp') moveY = -step
+  else if (event.key === 'ArrowDown') moveY = step
+  return { moveX, moveY }
+}
+
+function CropOverlay({
+  crop,
+  onChange,
+  disabled,
+}: {
+  crop: Crop
+  onChange: (next: Crop) => void
+  disabled: boolean
+}) {
+  const [draft, setDraft] = useState<Crop>()
+  const drag = useRef<{
+    original: Crop
+    next: Crop
+    resizing: boolean
+    x: number
+    y: number
+    width: number
+    height: number
+  }>(null)
+  const viewport = useRef<HTMLDivElement>(null)
+  function start(event: PointerEvent<HTMLButtonElement>, resizing: boolean) {
+    const bounds = viewport.current?.getBoundingClientRect()
+    if (!bounds || event.button !== 0) return
+    event.currentTarget.setPointerCapture(event.pointerId)
+    drag.current = {
+      original: crop,
+      next: crop,
+      resizing,
+      x: event.clientX,
+      y: event.clientY,
+      width: bounds.width,
+      height: bounds.height,
+    }
+  }
+  function update(event: PointerEvent<HTMLButtonElement>) {
+    const move = drag.current
+    if (!move) return
+    const { original, width, height } = move
+    const dx = (event.clientX - move.x) / width
+    const dy = (event.clientY - move.y) / height
+    move.next = move.resizing
+      ? {
+          ...original,
+          width: clamp(original.width + dx, 0.02, 1 - original.x),
+          height: clamp(original.height + dy, 0.02, 1 - original.y),
+        }
+      : {
+          ...original,
+          x: clamp(original.x + dx, 0, 1 - original.width),
+          y: clamp(original.y + dy, 0, 1 - original.height),
+        }
+    setDraft(move.next)
+  }
+  function finish(commit: boolean) {
+    const move = drag.current
+    drag.current = null
+    setDraft(undefined)
+    if (commit && move && move.original !== move.next) onChange(move.next)
+  }
+  function moveCrop(event: KeyboardEvent<HTMLButtonElement>) {
+    const { moveX: dx, moveY: dy } = readArrowKey(event)
+    if (!dx && !dy) return
+    event.preventDefault()
+    onChange({
+      ...crop,
+      x: clamp(crop.x + dx, 0, 1 - crop.width),
+      y: clamp(crop.y + dy, 0, 1 - crop.height),
+    })
+  }
+  function resizeCrop(event: KeyboardEvent<HTMLButtonElement>) {
+    const { moveX: dx, moveY: dy } = readArrowKey(event)
+    if (!dx && !dy) return
+    event.preventDefault()
+    onChange({
+      ...crop,
+      width: clamp(crop.width + dx, 0.02, 1 - crop.x),
+      height: clamp(crop.height + dy, 0.02, 1 - crop.y),
+    })
+  }
+  const area = draft ?? crop
+  return (
+    <div className="editor-crop-overlay" ref={viewport}>
+      <div
+        className="editor-crop-box"
+        style={{
+          left: `${area.x * 100}%`,
+          top: `${area.y * 100}%`,
+          width: `${area.width * 100}%`,
+          height: `${area.height * 100}%`,
+        }}
+      >
+        <button
+          className="editor-crop-move"
+          aria-label="Move crop area"
+          type="button"
+          disabled={disabled}
+          onPointerDown={(event) => start(event, false)}
+          onPointerMove={update}
+          onPointerUp={() => finish(true)}
+          onPointerCancel={() => finish(false)}
+          onKeyDown={moveCrop}
+        />
+        <button
+          className="editor-crop-resize"
+          aria-label="Resize crop area"
+          type="button"
+          disabled={disabled}
+          onPointerDown={(event) => start(event, true)}
+          onPointerMove={update}
+          onPointerUp={() => finish(true)}
+          onPointerCancel={() => finish(false)}
+          onKeyDown={resizeCrop}
+        />
+      </div>
+    </div>
+  )
+}
 
 export function EditorPreview({
   clip,
@@ -159,6 +290,7 @@ export function EditorPreview({
               pause()
             }}
           />
+          {edit.crop && <CropOverlay crop={edit.crop} disabled={disabled} onChange={onCrop} />}
         </div>
       </div>
       {audio && (

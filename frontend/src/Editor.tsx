@@ -402,6 +402,51 @@ function EditorWorkspace({ clip, viewerId }: { clip: EditorClip; viewerId: strin
               <p className="hint">Segment duration {editTime(durationOf(segment))}</p>
             </fieldset>
           </section>
+          <section className="editor-tool-panel">
+            <h2>Crop</h2>
+            <div className="editor-toolbar">
+              <button
+                className="button"
+                type="button"
+                disabled={locked}
+                onClick={() => changeCrop(edit.crop ?? { x: 0.1, y: 0.1, width: 0.8, height: 0.8 })}
+              >
+                <CropIcon size={16} aria-hidden="true" /> Free crop
+              </button>
+              {(
+                [
+                  ['16:9', 16 / 9],
+                  ['9:16', 9 / 16],
+                  ['1:1', 1],
+                ] as const
+              ).map(([label, ratio]) => (
+                <button
+                  className="button"
+                  type="button"
+                  key={label}
+                  disabled={locked}
+                  onClick={() => changeCrop(presetCrop(ratio, clip.sourceWidth / clip.sourceHeight))}
+                >
+                  {label}
+                </button>
+              ))}
+              {edit.crop && (
+                <button
+                  className="button"
+                  type="button"
+                  disabled={locked}
+                  onClick={() => changeCrop(null)}
+                >
+                  Remove crop
+                </button>
+              )}
+            </div>
+            {edit.crop && (
+              <p className="hint">
+                Drag the crop area or its corner. Use the arrow keys when a handle is focused.
+              </p>
+            )}
+          </section>
         </aside>
       </div>
       {reverting && (
