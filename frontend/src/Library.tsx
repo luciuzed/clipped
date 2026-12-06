@@ -21,6 +21,23 @@ function durationLabel(milliseconds: number) {
   return minutes >= 60 ? `${Math.floor(minutes / 60)}:${mm}:${ss}` : `${mm}:${ss}`
 }
 
+function ClipStatus({ clip, uploadingHere }: { clip: Clip; uploadingHere: boolean }) {
+  if (clip.status === 'ready') {
+    const size = clip.width && clip.height ? `${clip.width} × ${clip.height}` : 'Video'
+    const access = clip.access === 'private' ? 'Private' : 'Anyone with the link'
+    return (
+      <p className="hint">
+        {size} · {access}
+      </p>
+    )
+  }
+  if (uploadingHere) return <p className="hint">Upload in progress</p>
+  const paused = clip.status === 'uploading'
+  let progress = clip.progress
+  if (paused) progress = Math.min(99, (clip.uploadedBytes / clip.sourceSize) * 100)
+  return <ClipProgress status={clip.status} paused={paused} progress={progress} />
+}
+
 function ClipCard({
   clip,
   publicUrl,
@@ -72,24 +89,7 @@ function ClipCard({
           )}
         </div>
         {clip.description && <p className="clip-description">{clip.description}</p>}
-        {isReady ? (
-          <p className="hint">
-            {clip.width && clip.height ? `${clip.width} × ${clip.height}` : 'Video'} ·{' '}
-            {clip.access === 'private' ? 'Private' : 'Anyone with the link'}
-          </p>
-        ) : uploadingHere ? (
-          <p className="hint">Upload in progress</p>
-        ) : (
-          <ClipProgress
-            status={clip.status}
-            paused={clip.status === 'uploading'}
-            progress={
-              clip.status === 'uploading'
-                ? Math.min(99, (clip.uploadedBytes / clip.sourceSize) * 100)
-                : clip.progress
-            }
-          />
-        )}
+        <ClipStatus clip={clip} uploadingHere={uploadingHere} />
         {clip.error && <p role="alert">{clip.error}</p>}
         {shareUrl && clip.discordFallback && (
           <p className="hint">Discord uses a thumbnail preview for this clip.</p>
@@ -314,15 +314,14 @@ export function Library({ viewerId, publicUrl }: { viewerId: string; publicUrl: 
   const query = useQuery({
     queryKey,
     queryFn: () => request<ClipList>('videos'),
-    refetchInterval: ({ state }) =>
-      dialog?.action === 'new' ||
-      dialog?.action === 'resume' ||
-      state.data?.videos.some(
+    refetchInterval: ({ state }) => {
+      if (dialog?.action === 'new' || dialog?.action === 'resume') return 1000
+      const busy = state.data?.videos.some(
         (clip) =>
           clip.status === 'uploading' || clip.status === 'processing' || clip.editStatus === 'rendering',
       )
-        ? 1000
-        : false,
+      return busy ? 1000 : false
+    },
   })
   const groupList = useQuery({
     queryKey: ['groups', viewerId],
@@ -342,13 +341,11 @@ export function Library({ viewerId, publicUrl }: { viewerId: string; publicUrl: 
   function received(clip: Clip) {
     queries.setQueryData<ClipList>(queryKey, (data) => {
       if (!data) return data
-      const exists = data.videos.some((item) => item.id === clip.id)
-      return {
-        ...data,
-        videos: exists
-          ? data.videos.map((item) => (item.id === clip.id ? clip : item))
-          : [clip, ...data.videos],
-      }
+      const videos = [...data.videos]
+      const index = videos.findIndex((item) => item.id === clip.id)
+      if (index === -1) videos.unshift(clip)
+      else videos[index] = clip
+      return { ...data, videos }
     })
     void queries.invalidateQueries({ queryKey: ['groups', viewerId] })
     refresh()

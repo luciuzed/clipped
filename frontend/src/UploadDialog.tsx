@@ -65,12 +65,14 @@ export function UploadDialog({
     details.title !== savedDetails.title ||
     details.description !== savedDetails.description ||
     details.access !== savedDetails.access
-  const progress =
-    status === 'uploading'
-      ? Math.min(99, Math.max(transferPercent, clip ? (clip.uploadedBytes / clip.sourceSize) * 100 : 0))
-      : clip?.status === 'uploading'
-        ? 0
-        : (clip?.progress ?? 0)
+  let progress = clip?.progress ?? 0
+  if (status === 'uploading') {
+    const savedPercent = clip ? (clip.uploadedBytes / clip.sourceSize) * 100 : 0
+    progress = Math.min(99, Math.max(transferPercent, savedPercent))
+  } else if (clip?.status === 'uploading') {
+    // The last chunk arrived before the processing job appeared in the library.
+    progress = 0
+  }
 
   useEffect(() => {
     mounted.current = true
