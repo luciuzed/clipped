@@ -44,19 +44,22 @@ export async function startVideoQueue(db: PostgresJsDatabase, env: Config) {
     const [video] = await db.select().from(videos).where(current)
     if (!video?.pendingEdit) return
     const edit = video.pendingEdit
-    const [audio] = edit.audio
-      ? await db
-          .select({ path: audioAssets.path })
-          .from(audioAssets)
-          .where(and(eq(audioAssets.videoId, videoId), eq(audioAssets.id, edit.audio.assetId)))
-      : []
+    let audioPath: string | null = null
+    if (edit.audio) {
+      const [asset] = await db
+        .select({ path: audioAssets.path })
+        .from(audioAssets)
+        .where(and(eq(audioAssets.videoId, videoId), eq(audioAssets.id, edit.audio.assetId)))
+      audioPath = asset?.path ?? null
+    }
+
     let result: Awaited<ReturnType<typeof renderVideoEdit>>
     try {
-      if (edit.audio && !audio) throw new MediaError('The added audio is no longer available.')
+      if (edit.audio && !audioPath) throw new MediaError('The added audio is no longer available.')
       result = await renderVideoEdit(
         env.DATA_DIR,
         limits,
-        { id: videoId, renderId: jobId, edit, audioPath: audio?.path ?? null },
+        { id: videoId, renderId: jobId, edit, audioPath },
         signal,
         (progress) =>
           db

@@ -252,7 +252,9 @@ async function makeDiscordCopy(
   const audioRate = base.audio ? 64_000 : 0
   const rate = Math.floor(((limit * 0.93 - 16_384) * 8) / base.duration - audioRate)
   if (rate < 220_000) return null
-  const longestSide = rate < 400_000 ? 480 : rate < 850_000 ? 720 : 1280
+  let longestSide = 1280
+  if (rate < 400_000) longestSide = 480
+  else if (rate < 850_000) longestSide = 720
   const { width, height } = fit(base.video, longestSide)
   try {
     await encode(input, output, signal, {

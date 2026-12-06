@@ -269,12 +269,11 @@ export async function registerVideos(
           .where(filter)
           .for('update')
         if (!current) throw fail(404, 'Clip not found.')
-        const groupPosition =
-          groupId === current.groupId
-            ? current.groupPosition
-            : groupId
-              ? await resolveGroupPosition(tx, ownerId, groupId)
-              : null
+        let groupPosition = current.groupPosition
+        if (groupId !== current.groupId) {
+          groupPosition = null
+          if (groupId) groupPosition = await resolveGroupPosition(tx, ownerId, groupId)
+        }
         const [row] = await tx
           .update(videos)
           .set({ ...update, groupId, groupPosition })
