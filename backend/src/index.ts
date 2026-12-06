@@ -31,7 +31,7 @@ async function main() {
     app.addHook('onRequest', async (_req, reply) => { reply.header('Referrer-Policy', 'no-referrer') })
     await app.register(cookie)
     await app.register(rateLimit, { global: false })
-    await app.register(async scope => api(scope, db, token, env.SESSION_SECRET), { prefix: '/api' })
+    await app.register(async scope => api(scope, db, token, env), { prefix: '/api' })
     app.all('/api/*', async (_req, reply) => reply.code(404).send({ error: 'Unknown API route.' }))
     if (process.argv.includes('--built')) {
       await app.register(import('@fastify/static'), { root: resolve('frontend/dist') })

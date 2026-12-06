@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { test, expect } from '@playwright/test'
 import type { Locator, Page } from '@playwright/test'
+import { testVideoLibrary } from './video-flow'
 
 async function expectBlueButton(control: Locator, hovered = false) {
   await expect(control).toHaveCSS('background-color', hovered ? 'rgb(49, 95, 215)' : 'rgb(56, 107, 237)')
@@ -32,7 +33,8 @@ async function expectWorkspaceLayout(page: Page, themeButtonName: string) {
   expect(headerBox.x + headerBox.width - (themeBox.x + themeBox.width)).toBeCloseTo(16, 0)
 }
 
-test('first run, preferences, account permissions and restart', async ({ page: initialPage, request }, info) => {
+test('workspace setup, account permissions, and resumable video library', async ({ page: initialPage, request }, info) => {
+  test.setTimeout(240_000)
   let page = initialPage
   const token = process.env.SETUP_TOKEN
   const project = process.env.TEST_PROJECT
@@ -135,12 +137,17 @@ test('first run, preferences, account permissions and restart', async ({ page: i
   await page.getByLabel('Password').fill(creds.password)
   await page.getByLabel('Password').press('Enter')
   await expect(page.getByRole('heading', { name: 'Your clip library' })).toBeVisible()
+  const ownerClipId = await testVideoLibrary(page, request, compose, origin, info)
   await page.getByRole('button', { name:'Sign out' }).click()
   await page.getByRole('link', { name:'Create an account' }).click()
   await page.getByLabel('Username').fill('member')
   await page.getByLabel('Password').fill(creds.password)
   await page.getByRole('button', { name: 'Create account' }).click()
   await expect(page.getByRole('heading', { name: 'Your clip library' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'No clips yet' })).toBeVisible()
+  expect((await page.request.get('/api/videos/' + ownerClipId + '/preview')).status()).toBe(404)
+  expect((await page.request.get('/api/videos/' + ownerClipId + '/thumbnail')).status()).toBe(404)
+  expect((await page.request.delete('/api/videos/' + ownerClipId, { headers: { origin } })).status()).toBe(404)
   await expect(page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name: 'Workspace settings' })).toHaveCount(0)
   await page.goto('/settings')
   await expect(page).toHaveURL('/')

@@ -6,6 +6,7 @@ import { BrowserRouter, Link, Navigate, NavLink, Route, Routes } from 'react-rou
 import { Film, LogOut, Moon, Settings2, Sun } from 'lucide-react'
 import type { Viewer, Workspace } from '@clipped/shared/types'
 import { Account } from './Account'
+import { Library } from './Library'
 import { request, workspace } from './client'
 import './style.css'
 
@@ -82,25 +83,16 @@ function Settings({ state }: { state: Workspace }) {
   </section>
 }
 
-function Library() {
-  return <section>
-    <title>Your clip library | Clipped</title>
-    <meta name="description" content="Your personal library of videos in Clipped."/>
-    <h1>Your clip library</h1>
-    <div className="library-empty">
-      <span className="library-icon"><Film size={24} aria-hidden="true"/></span>
-      <h2>No clips yet</h2>
-      <p>Video uploads arrive in Part 2.</p>
-    </div>
-  </section>
-}
-
 function App() {
   const query = useQuery(workspace)
   const queries = useQueryClient()
   const logout = useMutation({
     mutationFn: () => request('logout', 'POST'),
-    onSuccess: () => queries.invalidateQueries({ queryKey: workspace.queryKey }),
+    onSuccess: () => {
+      queries.setQueryData(workspace.queryKey, state => state && { ...state, user: null })
+      queries.removeQueries({ queryKey: ['videos'] })
+      return queries.invalidateQueries({ queryKey: workspace.queryKey })
+    },
   })
   const state = query.data
   const user = state?.user
@@ -129,7 +121,7 @@ function App() {
           <button className="button" onClick={() => query.refetch()}>Try again</button>
         </section> : !state ? <p className="account" role="status">Opening workspace…</p> :
           <Routes>
-            <Route path="/" element={user ? <Library/> : <Navigate to={entry} replace/>}/>
+            <Route path="/" element={user ? <Library key={user.id} viewerId={user.id}/> : <Navigate to={entry} replace/>}/>
             <Route path="/setup" element={state.needsSetup ? <Account key="setup" mode="setup" state={state}/> : <Navigate to="/" replace/>}/>
             <Route path="/login" element={user || state.needsSetup ? <Navigate to="/" replace/> : <Account key="login" mode="login" state={state}/>}/>
             <Route path="/register" element={user || state.needsSetup || !state.allowSignups ? <Navigate to="/" replace/> : <Account key="register" mode="register" state={state}/>}/>

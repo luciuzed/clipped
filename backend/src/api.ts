@@ -5,8 +5,9 @@ import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import type { Viewer, Workspace } from '@clipped/shared/types'
-import { origin } from './config.js'
+import { origin, type Config } from './config.js'
 import { sessions, settings, users } from './schema.js'
+import { registerVideos } from './videos.js'
 
 const credentials = z.object({
   username: z.string().trim().regex(/^[a-zA-Z0-9_-]{3,32}$/, 'Use 3–32 letters, digits, dashes, or underscores.').transform(s => s.toLowerCase()),
@@ -18,7 +19,8 @@ const fail = (statusCode: number, message: string) => Object.assign(new Error(me
 const columns = { id: users.id, username: users.username, role: users.role }
 const key = 'clipped_session'
 
-export async function api(app: FastifyInstance, db: PostgresJsDatabase, setupToken: string, secret: string) {
+export async function api(app: FastifyInstance, db: PostgresJsDatabase, setupToken: string, env: Config) {
+  const secret = env.SESSION_SECRET
   const digest = (value: string) => (secret ? createHmac('sha256', secret) : createHash('sha256')).update(value).digest('hex')
   const fallbackHash = await hash(randomBytes(32))
   async function currentUser(req: FastifyRequest): Promise<Viewer | null> {
@@ -47,6 +49,7 @@ export async function api(app: FastifyInstance, db: PostgresJsDatabase, setupTok
     if (code >= 500) app.log.error(err)
     return reply.code(code).send({ error: code >= 500 ? 'The workspace could not complete this request.' : err.message })
   })
+  await registerVideos(app, db, env, currentUser)
   app.get('/health', async () => {
     const [row] = await db.select({ instanceId: settings.instanceId }).from(settings).where(eq(settings.id, 1))
     return { status: 'ok', database: 'connected', instanceId: row.instanceId }
