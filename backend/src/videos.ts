@@ -152,9 +152,7 @@ export async function registerVideos(
     for (const { id } of legacy) {
       if (maintenanceAbort.signal.aborted) return
       const size = await readDiscordDimensions(env.DATA_DIR, id, maintenanceAbort.signal).catch(
-        (error) => {
-          return null
-        },
+        () => null,
       )
       if (maintenanceAbort.signal.aborted) return
       if (size) {
