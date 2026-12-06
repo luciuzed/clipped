@@ -1,0 +1,34 @@
+{
+  "name": "clipped",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "frontend",
+    "backend",
+    "shared"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "tsx watch --include backend/src/**/*.ts backend/src/index.ts",
+    "build": "npm run typecheck && vite build --config frontend/vite.config.ts && tsc -p backend/tsconfig.build.json",
+    "start": "node backend/dist/index.js --built",
+    "typecheck": "tsc -p frontend && tsc -p backend",
+    "lint": "eslint frontend/src backend/src shared tests",
+    "test": "vitest run backend/test",
+    "test:e2e": "node tests/run-e2e.mjs"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.0",
+    "@playwright/test": "^1.56.0",
+    "@types/node": "^24.0.0",
+    "eslint": "^9.39.0",
+    "globals": "^16.0.0",
+    "tsx": "^4.20.0",
+    "typescript": "~5.9.3",
+    "typescript-eslint": "^8.46.0",
+    "vite": "8.4.1",
+    "vitest": "^4.0.0"
+  }
+}

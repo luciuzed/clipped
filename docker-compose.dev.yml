@@ -1,0 +1,52 @@
+name: clipped-dev
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: clipped
+      POSTGRES_PASSWORD: clipped
+      POSTGRES_DB: clipped
+    ports:
+      - "127.0.0.1:5434:5432"
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U clipped -d clipped"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  app:
+    profiles: ["app"]
+    build:
+      context: .
+      dockerfile: backend/Dockerfile.dev
+    working_dir: /workspace
+    environment:
+      HOST: 0.0.0.0
+      PORT: ${PORT:-3000}
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:3000}
+      DATABASE_URL: postgres://clipped:clipped@db:5432/clipped
+      CHOKIDAR_USEPOLLING: "true"
+      TSC_WATCHFILE: DynamicPriorityPolling
+    ports:
+      - "127.0.0.1:${PORT:-3000}:${PORT:-3000}"
+    volumes:
+      - .:/workspace
+      - dependencies:/workspace/node_modules
+      - frontend_dependencies:/workspace/frontend/node_modules
+      - backend_dependencies:/workspace/backend/node_modules
+    command: ["sh", "backend/dev-entry.sh"]
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:'+process.env.PORT+'/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 4s
+      retries: 50
+      start_period: 2m
+volumes:
+  postgres:
+  dependencies:
+  frontend_dependencies:
+  backend_dependencies:

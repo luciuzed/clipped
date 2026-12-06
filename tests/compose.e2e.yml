@@ -1,0 +1,11 @@
+services:
+  db:
+    ports: !reset []
+  app:
+    image: clipped-e2e-dev:local
+    environment:
+      PORT: 3000
+      PUBLIC_URL: http://127.0.0.1:3301
+      DATA_DIR: /tmp/clipped-e2e
+    ports: !override
+      - "127.0.0.1:3301:3000"
