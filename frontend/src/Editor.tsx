@@ -66,6 +66,233 @@ function sameEdit(first: VideoEdit, second: VideoEdit) {
   )
 }
 
+async function uploadAudio(id: string, file: File): Promise<AudioAsset> {
+  if (file.name.length > 255) throw new Error('Choose a file with a name of 255 characters or fewer.')
+  if (file.size > 40 * 1024 * 1024) throw new Error('Choose an audio file of 40 MB or less.')
+  const query = new URLSearchParams({ filename: file.name })
+  let response: Response
+  try {
+    response = await fetch(`/api/videos/${id}/audio?${query}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: file,
+    })
+  } catch {
+    throw new Error('The upload connection was interrupted. Try adding the file again.')
+  }
+  const data = await response.json().catch(() => null)
+  if (!response.ok)
+    throw new RequestError(data?.error ?? 'The audio file could not be added.', response.status)
+  return data as AudioAsset
+}
+
+function TrackControls({
+  clip,
+  edit,
+  disabled,
+  onChange,
+  onUploaded,
+}: {
+  clip: EditorClip
+  edit: VideoEdit
+  disabled: boolean
+  onChange: (edit: VideoEdit) => void
+  onUploaded: (asset: AudioAsset) => void
+}) {
+  const selectId = useId()
+  const uploadId = useId()
+  const [deleteId, setDeleteId] = useState('')
+  const upload = useMutation({
+    mutationFn: (file: File) => uploadAudio(clip.id, file),
+    onSuccess: onUploaded,
+  })
+  const remove = useMutation({
+    mutationFn: (id: string) => request(`videos/${clip.id}/audio/${id}`, 'DELETE'),
+    onSuccess: () => setDeleteId(''),
+  })
+  const queries = useQueryClient()
+  const audio = edit.audio
+  const total = outputLength(edit.segments)
+  const removeQueue = clip.audioAssets.filter(
+    (asset) =>
+      ![audio?.assetId, clip.edit?.audio?.assetId, clip.pending?.audio?.assetId].includes(asset.id),
+  )
+  const update = (next: Partial<NonNullable<VideoEdit['audio']>>) => {
+    if (audio) onChange({ ...edit, audio: { ...audio, ...next } })
+  }
+  return (
+    <section className="editor-tool-panel">
+      <h2>Audio</h2>
+      <fieldset disabled={disabled || upload.isPending || remove.isPending}>
+        <label className="checkbox">
+          <input
+            type="checkbox"
+            checked={edit.muteOriginal}
+            onChange={(event) => onChange({ ...edit, muteOriginal: event.target.checked })}
+          />{' '}
+          Mute original audio
+        </label>
+        <div className="field">
+          <label htmlFor={uploadId}>Add audio file</label>
+          <input
+            id={uploadId}
+            className="editor-audio-file"
+            type="file"
+            accept=".mp3,.m4a,.wav,.ogg,audio/mpeg,audio/wav,audio/ogg,audio/mp4"
+            onChange={(event) => {
+              const file = event.currentTarget.files?.[0]
+              event.currentTarget.value = ''
+              if (file) upload.mutate(file)
+            }}
+          />
+          <p className="hint">MP3, M4A, WAV or OGG up to 40 MB.</p>
+        </div>
+        {clip.audioAssets.length > 0 && (
+          <div className="field">
+            <label htmlFor={selectId}>Audio track</label>
+            <select
+              id={selectId}
+              value={audio?.assetId ?? ''}
+              onChange={(event) =>
+                onChange({
+                  ...edit,
+                  audio: event.target.value
+                    ? { assetId: event.target.value, startMs: 0, volume: 1, replace: false }
+                    : null,
+                })
+              }
+            >
+              <option value="">No added audio</option>
+              {clip.audioAssets.map((asset) => (
+                <option key={asset.id} value={asset.id}>
+                  {asset.filename}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+        {audio && (
+          <>
+            <label className="editor-slider">
+              <span>
+                Audio start time <span className="hint">{editTime(audio.startMs)}</span>
+              </span>
+              <input
+                className="editor-range"
+                type="range"
+                min={0}
+                max={Math.max(0, total - 1)}
+                step={1}
+                aria-label="Audio start time"
+                aria-valuetext={editTime(audio.startMs)}
+                value={audio.startMs}
+                onChange={(event) => update({ startMs: Number(event.target.value) })}
+              />
+            </label>
+            <label className="editor-slider">
+              <span>
+                Audio volume <span className="hint">{Math.round(audio.volume * 100)}%</span>
+              </span>
+              <input
+                className="editor-range"
+                type="range"
+                min={0}
+                max={Math.max(1, audio.volume)}
+                step={0.01}
+                aria-label="Audio volume"
+                aria-valuetext={Math.round(audio.volume * 100) + '%'}
+                value={audio.volume}
+                onChange={(event) => update({ volume: Number(event.target.value) })}
+              />
+            </label>
+            <label className="checkbox">
+              <input
+                type="checkbox"
+                checked={audio.replace}
+                onChange={(event) => update({ replace: event.target.checked })}
+              />{' '}
+              Replace original audio
+            </label>
+            <div>
+              <button
+                className="button"
+                type="button"
+                onClick={() => onChange({ ...edit, audio: null })}
+              >
+                Remove added audio
+              </button>
+            </div>
+          </>
+        )}
+        {removeQueue.length > 0 && (
+          <details>
+            <summary>Manage unused audio files</summary>
+            <ul className="editor-unused-audio">
+              {removeQueue.map((asset) => (
+                <li key={asset.id}>
+                  <span>{asset.filename}</span>
+                  <button
+                    className="button"
+                    type="button"
+                    aria-label={`Delete audio file ${asset.filename}`}
+                    onClick={() => setDeleteId(asset.id)}
+                  >
+                    Delete
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+      </fieldset>
+      {upload.isPending && <p role="status">Uploading audio…</p>}
+      {upload.error && <p role="alert">{upload.error.message}</p>}
+      {deleteId && (
+        <ClipModal
+          title="Delete audio file?"
+          closeLabel="Close audio deletion"
+          onDismiss={() => {
+            if (!remove.isPending) {
+              remove.reset()
+              setDeleteId('')
+            }
+          }}
+        >
+          <p>This will remove the unused file from the video.</p>
+          {remove.error && <p role="alert">{remove.error.message}</p>}
+          <div className="form-actions">
+            <button
+              className="button"
+              disabled={remove.isPending}
+              type="button"
+              onClick={() => {
+                remove.reset()
+                setDeleteId('')
+              }}
+            >
+              Keep file
+            </button>
+            <button
+              className="button"
+              disabled={remove.isPending}
+              type="button"
+              onClick={() =>
+                remove.mutate(deleteId, {
+                  onSuccess: () => {
+                    void queries.invalidateQueries({ queryKey: ['clip-editor'] })
+                  },
+                })
+              }
+            >
+              Delete audio file
+            </button>
+          </div>
+        </ClipModal>
+      )}
+    </section>
+  )
+}
+
 function EditorWorkspace({ clip, viewerId }: { clip: EditorClip; viewerId: string }) {
   const queries = useQueryClient()
   const initial = useMemo(() => defaultEdit(clip), [clip])
@@ -200,6 +427,19 @@ function EditorWorkspace({ clip, viewerId }: { clip: EditorClip; viewerId: strin
       ...edit,
       crop: { width, height, x: clamp(crop.x, 0, 1 - width), y: clamp(crop.y, 0, 1 - height) },
     })
+  }
+
+  function addAudio(asset: AudioAsset) {
+    queries.setQueryData<EditorClip>(queryKey, (current) =>
+      current
+        ? {
+            ...current,
+            audioAssets: [...current.audioAssets.filter((item) => item.id !== asset.id), asset],
+          }
+        : current,
+    )
+    commit({ ...edit, audio: { assetId: asset.id, startMs: 0, volume: 1, replace: false } })
+    setAnnouncement('Audio file added.')
   }
 
   return (
@@ -447,6 +687,13 @@ function EditorWorkspace({ clip, viewerId }: { clip: EditorClip; viewerId: strin
               </p>
             )}
           </section>
+          <TrackControls
+            clip={clip}
+            edit={edit}
+            disabled={locked}
+            onChange={commit}
+            onUploaded={addAudio}
+          />
         </aside>
       </div>
       {reverting && (
