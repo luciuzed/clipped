@@ -1,4 +1,5 @@
-import { expect, it } from 'vitest'
+import assert from 'node:assert/strict'
+import { it } from 'node:test'
 import { pointAt, splitParts, outputLength, presetCrop } from './edit-model'
 
 const segments = [
@@ -8,21 +9,21 @@ const segments = [
 
 it('skips removed footage when seeking across a cut', () => {
   const point = pointAt(segments, 1100)
-  expect(point.sourceMs).toBe(2600)
+  assert.equal(point.sourceMs, 2600)
 })
 
 it('keeps the running time when splitting a segment', () => {
   const split = splitParts(segments, 1200, 50)!
   const duration = outputLength(split.before) + outputLength(split.after)
-  expect(duration).toBe(outputLength(segments))
+  assert.equal(duration, outputLength(segments))
 })
 
 it('does not leave a fragment shorter than the minimum', () => {
-  expect(splitParts(segments, 20, 50)).toBeNull()
+  assert.equal(splitParts(segments, 20, 50), null)
 })
 
 it('centers a square crop on a wide picture', () => {
   const crop = presetCrop(1, 2)
-  expect(crop.x).toBe(0.25)
-  expect(crop.width).toBe(0.5)
+  assert.equal(crop.x, 0.25)
+  assert.equal(crop.width, 0.5)
 })

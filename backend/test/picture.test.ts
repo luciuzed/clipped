@@ -1,4 +1,5 @@
-import { expect, it } from 'vitest'
+import assert from 'node:assert/strict'
+import { it } from 'node:test'
 import { normalizedPicture } from '../src/media.js'
 
 it('accounts for phone rotation before scaling video', () => {
@@ -9,5 +10,5 @@ it('accounts for phone rotation before scaling video', () => {
     height: 360,
     side_data_list: [{ rotation: 90 }],
   })
-  expect(picture.filter).toContain('scale=360:640')
+  assert.ok(picture.filter.includes('scale=360:640'))
 })

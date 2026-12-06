@@ -15,7 +15,7 @@
     "build": "npm run typecheck && vite build --config frontend/vite.config.ts && tsc -p backend/tsconfig.build.json",
     "start": "node backend/dist/index.js --built",
     "typecheck": "tsc -p frontend && tsc -p backend",
-    "test": "vitest run",
+    "test": "tsx --test backend/test/*.test.ts frontend/src/*.test.ts",
     "lint": "eslint frontend/src backend/src backend/test shared"
   },
   "devDependencies": {
@@ -23,7 +23,6 @@
     "typescript": "~5.9.3",
     "vite": "8.4.1",
     "tsx": "^4.20.0",
-    "vitest": "^4.0.0",
     "@eslint/js": "^9.39.0",
     "eslint": "^9.39.0",
     "globals": "^16.0.0",
