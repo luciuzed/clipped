@@ -80,6 +80,103 @@ function App() {
   const user = state?.user
   const entry = state?.needsSetup ? '/setup' : '/login'
 
+  function workspaceContent() {
+    if (query.isError)
+      return (
+        <section className="panel account">
+          <title>Workspace unavailable | Clipped</title>
+          <h1>Workspace unavailable</h1>
+          <p role="alert">{query.error.message}</p>
+          <button className="button" onClick={() => query.refetch()}>
+            Try again
+          </button>
+        </section>
+      )
+    if (!state)
+      return (
+        <p className="account" role="status">
+          Opening workspace…
+        </p>
+      )
+    return (
+      <Routes>
+        <Route
+          path="/"
+          element={
+            user ? (
+              <Library key={user.id} viewerId={user.id} publicUrl={state.publicUrl} />
+            ) : (
+              <Navigate to={entry} replace />
+            )
+          }
+        />
+        <Route
+          path="/groups"
+          element={user ? <Groups key={user.id} viewerId={user.id} /> : <Navigate to={entry} replace />}
+        />
+        <Route
+          path="/groups/:id"
+          element={
+            user ? (
+              <GroupManager key={user.id} viewerId={user.id} publicUrl={state.publicUrl} />
+            ) : (
+              <Navigate to={entry} replace />
+            )
+          }
+        />
+        <Route
+          path="/videos/:id/edit"
+          element={user ? <Editor key={user.id} viewerId={user.id} /> : <Navigate to={entry} replace />}
+        />
+        <Route
+          path="/setup"
+          element={
+            state.needsSetup ? (
+              <Account key="setup" mode="setup" state={state} />
+            ) : (
+              <Navigate to="/" replace />
+            )
+          }
+        />
+        <Route
+          path="/login"
+          element={
+            user || state.needsSetup ? (
+              <Navigate to="/" replace />
+            ) : (
+              <Account key="login" mode="login" state={state} />
+            )
+          }
+        />
+        <Route
+          path="/register"
+          element={
+            user || state.needsSetup || !state.allowSignups ? (
+              <Navigate to="/" replace />
+            ) : (
+              <Account key="register" mode="register" state={state} />
+            )
+          }
+        />
+        <Route
+          path="/settings"
+          element={user?.role === 'admin' ? <Settings state={state} /> : <Navigate to="/" replace />}
+        />
+        <Route
+          path="*"
+          element={
+            <section className="panel account">
+              <title>Page not found | Clipped</title>
+              <meta name="description" content="This page could not be found in Clipped." />
+              <h1>Page not found</h1>
+              <Link to="/">Return to workspace</Link>
+            </section>
+          }
+        />
+      </Routes>
+    )
+  }
+
   if (welcome || (home && state && !state.needsSetup && !user)) {
     return <Landing state={state} themeControl={<ThemeSwitch />} />
   }
@@ -120,102 +217,7 @@ function App() {
           {user && <Sidebar role={user.role} />}
           <main>
             {logout.error && <p role="alert">{logout.error.message}</p>}
-            {query.isError ? (
-              <section className="panel account">
-                <title>Workspace unavailable | Clipped</title>
-                <h1>Workspace unavailable</h1>
-                <p role="alert">{query.error.message}</p>
-                <button className="button" onClick={() => query.refetch()}>
-                  Try again
-                </button>
-              </section>
-            ) : !state ? (
-              <p className="account" role="status">
-                Opening workspace…
-              </p>
-            ) : (
-              <Routes>
-                <Route
-                  path="/"
-                  element={
-                    user ? (
-                      <Library key={user.id} viewerId={user.id} publicUrl={state.publicUrl} />
-                    ) : (
-                      <Navigate to={entry} replace />
-                    )
-                  }
-                />
-                <Route
-                  path="/groups"
-                  element={
-                    user ? <Groups key={user.id} viewerId={user.id} /> : <Navigate to={entry} replace />
-                  }
-                />
-                <Route
-                  path="/groups/:id"
-                  element={
-                    user ? (
-                      <GroupManager key={user.id} viewerId={user.id} publicUrl={state.publicUrl} />
-                    ) : (
-                      <Navigate to={entry} replace />
-                    )
-                  }
-                />
-                <Route
-                  path="/videos/:id/edit"
-                  element={
-                    user ? <Editor key={user.id} viewerId={user.id} /> : <Navigate to={entry} replace />
-                  }
-                />
-                <Route
-                  path="/setup"
-                  element={
-                    state.needsSetup ? (
-                      <Account key="setup" mode="setup" state={state} />
-                    ) : (
-                      <Navigate to="/" replace />
-                    )
-                  }
-                />
-                <Route
-                  path="/login"
-                  element={
-                    user || state.needsSetup ? (
-                      <Navigate to="/" replace />
-                    ) : (
-                      <Account key="login" mode="login" state={state} />
-                    )
-                  }
-                />
-                <Route
-                  path="/register"
-                  element={
-                    user || state.needsSetup || !state.allowSignups ? (
-                      <Navigate to="/" replace />
-                    ) : (
-                      <Account key="register" mode="register" state={state} />
-                    )
-                  }
-                />
-                <Route
-                  path="/settings"
-                  element={
-                    user?.role === 'admin' ? <Settings state={state} /> : <Navigate to="/" replace />
-                  }
-                />
-                <Route
-                  path="*"
-                  element={
-                    <section className="panel account">
-                      <title>Page not found | Clipped</title>
-                      <meta name="description" content="This page could not be found in Clipped." />
-                      <h1>Page not found</h1>
-                      <Link to="/">Return to workspace</Link>
-                    </section>
-                  }
-                />
-              </Routes>
-            )}
+            {workspaceContent()}
           </main>
         </div>
       )}
