@@ -1,0 +1,59 @@
+name: clipped-dev
+
+services:
+  db:
+    image: postgres:17-alpine
+    ports:
+      - "127.0.0.1:5434:5432"
+    env_file: .env.database
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    configs:
+      - source: create_database
+        target: /docker-entrypoint-initdb.d/clipped.sql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "clipped"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  app:
+    profiles: [app]
+    build:
+      context: .
+      target: development
+    env_file: .env
+    environment:
+      HOST: 0.0.0.0
+      DATA_DIR: /data
+      LOCAL_DATABASE: "false"
+      CHOKIDAR_USEPOLLING: "true"
+      TSC_WATCHFILE: DynamicPriorityPolling
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - ./backend/src:/app/backend/src:ro
+      - ./frontend/src:/app/frontend/src:ro
+      - ./frontend/public:/app/frontend/public:ro
+      - ./shared:/app/shared:ro
+      - media:/data
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r => process.exit(r.ok ? 0 : 1))"]
+      interval: 5s
+      timeout: 4s
+      retries: 30
+
+volumes:
+  postgres:
+  media:
+
+configs:
+  create_database:
+    content: |
+      \getenv password CLIPPED_DB_PASSWORD
+      CREATE ROLE clipped LOGIN PASSWORD :'password';
+      CREATE DATABASE clipped OWNER clipped;
+      REVOKE ALL ON DATABASE clipped FROM PUBLIC;

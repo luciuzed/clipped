@@ -22,6 +22,12 @@ RUN npm run build
 FROM workspace AS dependencies
 RUN npm ci --omit=dev --workspace backend --workspace shared --no-audit --no-fund
 
+FROM base AS development
+COPY --from=build --chown=node:node /app /app
+USER node
+ENV HOST=0.0.0.0 DATA_DIR=/data
+CMD ["npm", "run", "dev"]
+
 FROM base AS runtime
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=3000 DATA_DIR=/data
 COPY --from=dependencies /app/node_modules ./node_modules
