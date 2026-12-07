@@ -25,16 +25,17 @@ export function parseConfig(values: NodeJS.ProcessEnv) {
     .string()
     .url()
     .refine((value) => /^postgres(?:ql)?:\/\//.test(value), 'Enter a PostgreSQL connection URL.')
-  const connectionString =
-    values.DATABASE_URL ??
-    (values.CLIPPED_DB_PASSWORD
-      ? `postgres://clipped:${encodeURIComponent(values.CLIPPED_DB_PASSWORD)}@db:5432/clipped`
-      : undefined)
+  let connectionString = values.DATABASE_URL
+  if (!connectionString && values.CLIPPED_DB_PASSWORD) {
+    const host = values.LOCAL_DATABASE === 'true' && !production ? '127.0.0.1:5434' : 'db:5432'
+    const password = encodeURIComponent(values.CLIPPED_DB_PASSWORD)
+    connectionString = 'postgres://clipped:' + password + '@' + host + '/clipped'
+  }
   const env = z
     .object({
       DATABASE_URL: production
         ? databaseUrl
-        : databaseUrl.default('postgres://clipped:clipped@127.0.0.1:5434/clipped'),
+        : databaseUrl.default('postgres://clipped@127.0.0.1:5434/clipped'),
       PORT: z.coerce.number().int().min(1).max(65535).default(3000),
       HOST: z.string().default('127.0.0.1'),
       PUBLIC_URL: production ? origin : origin.default('http://localhost:3000'),
