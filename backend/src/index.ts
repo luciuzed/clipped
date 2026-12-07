@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises'
 import { randomBytes } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { mkdir, readFile } from 'node:fs/promises'
@@ -27,6 +28,20 @@ const contentPolicy = [
   "form-action 'self'",
 ].join('; ')
 
+async function waitForDatabase(client: ReturnType<typeof postgres>) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await client`select 1`
+      return
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      const temporary = ['ECONNREFUSED', 'ETIMEDOUT', 'CONNECT_TIMEOUT', 'EAI_AGAIN', '57P03']
+      if (attempt >= 10 || !code || !temporary.includes(code)) throw error
+      await delay(1500)
+    }
+  }
+}
+
 async function main() {
   const env = readConfig()
   if (env.production && !process.argv.includes('--built'))
@@ -53,6 +68,7 @@ async function main() {
     await client.end({ timeout: 5 })
   })
   try {
+    await waitForDatabase(client)
     await migrate(db, { migrationsFolder: resolve('backend/migrations') })
     await db.insert(settings).values({ id: 1, publicUrl: env.PUBLIC_URL }).onConflictDoNothing()
     const [state] = await db.select().from(settings)
@@ -76,13 +92,13 @@ async function main() {
       await app.register(async (scope) => {
         await scope.register(import('@fastify/static'), { root: dist })
       })
-      app.setNotFoundHandler((req, reply) =>
-        !serverRoute.test(req.url.split('?')[0]) &&
-        req.method === 'GET' &&
-        req.headers.accept?.includes('text/html')
-          ? reply.type('text/html; charset=utf-8').send(shell)
-          : reply.code(404).send({ error: 'Not found' }),
-      )
+      app.setNotFoundHandler((req, reply) => {
+        const path = req.url.split('?')[0]
+        const wantsPage = req.method === 'GET' && req.headers.accept?.includes('text/html')
+        if (wantsPage && !serverRoute.test(path))
+          return reply.type('text/html; charset=utf-8').send(shell)
+        return reply.code(404).send({ error: 'Not found' })
+      })
     } else {
       const { createServer } = await import('vite')
       const vite = await createServer({
