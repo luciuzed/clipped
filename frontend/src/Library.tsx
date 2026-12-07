@@ -1,3 +1,4 @@
+import { durationLabel } from './duration'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
@@ -12,14 +13,6 @@ import { UploadDialog } from './UploadDialog'
 type ClipList = { videos: Clip[]; maxUploadBytes: number }
 type ClipAction = 'play' | 'edit' | 'delete' | 'resume'
 type OpenDialog = { action: 'new' } | { action: ClipAction; clip: Clip }
-
-function durationLabel(milliseconds: number) {
-  const seconds = Math.floor(milliseconds / 1000)
-  const minutes = Math.floor(seconds / 60)
-  const mm = minutes >= 60 ? String(minutes % 60).padStart(2, '0') : String(minutes)
-  const ss = String(seconds % 60).padStart(2, '0')
-  return minutes >= 60 ? `${Math.floor(minutes / 60)}:${mm}:${ss}` : `${mm}:${ss}`
-}
 
 function ClipStatus({ clip, uploadingHere }: { clip: Clip; uploadingHere: boolean }) {
   if (clip.status === 'ready') {
