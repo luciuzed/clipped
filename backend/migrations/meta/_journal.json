@@ -15,6 +15,27 @@
       "when": 1796554193052,
       "tag": "0001_clip_library",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796555136467,
+      "tag": "0002_share_clips",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796572592133,
+      "tag": "0003_groups_and_editor",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796572792977,
+      "tag": "0004_audio_media_type",
+      "breakpoints": true
     }
   ]
 }

@@ -1,16 +1,20 @@
 import { randomBytes } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
-import { mkdir } from 'node:fs/promises'
+import { mkdir, readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
-import Fastify, { LogController } from 'fastify'
+import Fastify, { LogController, type FastifyRequest } from 'fastify'
 import cookie from '@fastify/cookie'
 import rateLimit from '@fastify/rate-limit'
 import { drizzle } from 'drizzle-orm/postgres-js'
 import { migrate } from 'drizzle-orm/postgres-js/migrator'
 import postgres from 'postgres'
 import { api } from './api.js'
+import { createSessionAuth } from './auth.js'
 import { readConfig } from './config.js'
 import { settings } from './schema.js'
+import { registerWatch } from './watch.js'
+
+const serverRoute = /^\/(?:api|v|g|media)(?:\/|$)/
 
 async function main() {
   const env = readConfig()
@@ -21,7 +25,7 @@ async function main() {
   await Promise.all(['tmp','originals','videos','thumbs','audio'].map(dir => mkdir(resolve(env.DATA_DIR, dir), { recursive: true })))
   const client = postgres(env.DATABASE_URL, { connect_timeout: 5, onnotice: () => {} })
   const db = drizzle(client)
-  const app = Fastify({ logger: true, logController: new LogController({ disableRequestLogging: true }), trustProxy: 'loopback' })
+  const app = Fastify({ logger: true, logController: new LogController({ disableRequestLogging: true }), trustProxy: env.TRUST_PROXY })
   app.addHook('onClose', async () => { await client.end({ timeout: 5 }) })
   try {
     await migrate(db, { migrationsFolder: resolve('backend/migrations') })
@@ -31,19 +35,26 @@ async function main() {
     app.addHook('onRequest', async (_req, reply) => { reply.header('Referrer-Policy', 'no-referrer') })
     await app.register(cookie)
     await app.register(rateLimit, { global: false })
-    await app.register(async scope => api(scope, db, token, env), { prefix: '/api' })
-    app.all('/api/*', async (_req, reply) => reply.code(404).send({ error: 'Unknown API route.' }))
+    const auth = createSessionAuth(db, env.SESSION_SECRET)
+    await app.register(async scope => api(scope, db, token, env, auth), { prefix: '/api' })
+    let renderHtml: (req: FastifyRequest) => Promise<string>
     if (process.argv.includes('--built')) {
-      await app.register(import('@fastify/static'), { root: resolve('frontend/dist') })
-      app.setNotFoundHandler((req, reply) => req.method === 'GET' && req.headers.accept?.includes('text/html')
-        ? reply.sendFile('index.html') : reply.code(404).send({ error: 'Not found' }))
+      const dist = resolve('frontend/dist')
+      const shell = await readFile(resolve(dist, 'index.html'), 'utf8')
+      renderHtml = async () => shell
+      await app.register(async scope => { await scope.register(import('@fastify/static'), { root: dist }) })
+      app.setNotFoundHandler((req, reply) => !serverRoute.test(req.url.split('?')[0]) && req.method === 'GET' && req.headers.accept?.includes('text/html')
+        ? reply.type('text/html; charset=utf-8').send(shell) : reply.code(404).send({ error: 'Not found' }))
     } else {
       const { createServer } = await import('vite')
       const vite = await createServer({ configFile: resolve('frontend/vite.config.ts'), server: { middlewareMode: true, ws: { server: app.server }, allowedHosts: [new URL(state.publicUrl).hostname, '.trycloudflare.com'] } })
       await app.register(import('@fastify/middie'))
-      app.use((req, res, next) => req.url?.split('?')[0].match(/^\/api(?:\/|$)/) ? next() : vite.middlewares(req, res, next))
+      app.use((req, res, next) => serverRoute.test(req.url?.split('?')[0] ?? '') ? next() : vite.middlewares(req, res, next))
+      renderHtml = async req => vite.transformIndexHtml(req.url, await readFile(resolve('frontend/index.html'), 'utf8'))
       app.addHook('onClose', () => vite.close())
     }
+    await app.register(async scope => registerWatch(scope, db, env.DATA_DIR, auth.currentUser, renderHtml))
+    app.all('/api/*', async (_req, reply) => reply.code(404).send({ error: 'Unknown API route.' }))
     await app.listen({ port: env.PORT, host: env.HOST })
     if (!state.initialized) console.info('First-run setup: http://localhost:' + env.PORT + '/setup?token=' + token)
     function shutdown() {

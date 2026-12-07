@@ -1,6 +1,12 @@
 import { queryOptions } from '@tanstack/react-query'
 import type { Workspace } from '@clipped/shared/types'
 
+export class RequestError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message)
+  }
+}
+
 export async function request<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
   let response: Response
   try {
@@ -8,7 +14,7 @@ export async function request<T>(path: string, method = 'GET', body?: unknown): 
   } catch { throw new Error('The server is unreachable. Check the connection and try again.') }
   if (!response.ok) {
     const data = await response.json().catch(() => null)
-    throw new Error(data?.error || 'The request failed. Try again.')
+    throw new RequestError(data?.error || 'The request failed. Try again.', response.status)
   }
   return response.status === 204 ? undefined as T : response.json()
 }

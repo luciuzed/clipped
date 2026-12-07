@@ -1,9 +1,9 @@
 import { useEffect, useId, useRef } from 'react'
 import type { ReactNode } from 'react'
 import { Check, X } from 'lucide-react'
-import type { Clip } from '@clipped/shared/types'
+import type { Clip, GroupSummary } from '@clipped/shared/types'
 
-export type ClipDetails = { title: string; description: string }
+export type ClipDetails = { title: string; description: string; access: Clip['access'] }
 
 export function ClipModal({ title, closeLabel, onDismiss, children }: {
   title: string
@@ -50,7 +50,40 @@ export function ClipFields({ details, onChange }: {
       <textarea id={descriptionId} value={details.description} maxLength={2000} rows={3}
         onChange={event => onChange({ ...details, description: event.target.value })}/>
     </div>
+    <ClipAccessField access={details.access} onChange={access => onChange({ ...details, access })}/>
   </>
+}
+
+export function ClipAccessField({ access, onChange }: {
+  access: Clip['access']
+  onChange: (access: Clip['access']) => void
+}) {
+  const inputId = useId()
+  return <div className="field">
+    <label htmlFor={inputId}>Access</label>
+    <select id={inputId} value={access} onChange={event => onChange(event.target.value === 'private' ? 'private' : 'link')}>
+      <option value="link">Anyone with the link</option>
+      <option value="private">Private</option>
+    </select>
+  </div>
+}
+
+export function GroupField({ groupId, groups, onChange }: {
+  groupId: string
+  groups: GroupSummary[]
+  onChange: (id: string) => void
+}) {
+  const id = useId()
+  if (!groups.length) return null
+  return <div className="field">
+    <label htmlFor={id}>Group</label>
+    <select id={id} value={groupId} onChange={event => onChange(event.target.value)}>
+      <option value="">No group</option>
+      {groups.map(group => <option key={group.id} value={group.id} disabled={group.clipCount >= 30 && group.id !== groupId}>
+        {group.name}{group.clipCount >= 30 ? ' (full)' : ''}
+      </option>)}
+    </select>
+  </div>
 }
 
 export function ClipProgress({ status, progress, paused = false }: {

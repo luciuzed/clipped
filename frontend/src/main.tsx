@@ -1,19 +1,22 @@
 import { StrictMode, useState } from 'react'
-import type { FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { BrowserRouter, Link, Navigate, NavLink, Route, Routes } from 'react-router-dom'
-import { Film, LogOut, Moon, Settings2, Sun } from 'lucide-react'
-import type { Viewer, Workspace } from '@clipped/shared/types'
+import { BrowserRouter, Link, Navigate, NavLink, Route, Routes, useMatch } from 'react-router-dom'
+import { Film, Folder, LogOut, Moon, Settings2, Sun } from 'lucide-react'
+import type { Viewer } from '@clipped/shared/types'
 import { Account } from './Account'
+import { Editor } from './Editor'
+import { GroupManager, Groups, PublicGroupPage } from './Groups'
 import { Library } from './Library'
+import { Settings } from './Settings'
+import { WatchPage } from './WatchPage'
 import { request, workspace } from './client'
 import './style.css'
 
-function Brand() {
-  return <Link to="/" className="brand" aria-label="Clipped home">
-    <img src="/wordmark.svg" alt="" width="85" height="30"/>
-  </Link>
+function Brand({ fullPage }: { fullPage: boolean }) {
+  const wordmark = <img src="/wordmark.svg" alt="" width="85" height="30"/>
+  return fullPage ? <a href="/" className="brand" aria-label="Clipped home">{wordmark}</a> :
+    <Link to="/" className="brand" aria-label="Clipped home">{wordmark}</Link>
 }
 
 function Sidebar({ role }: { role: Viewer['role'] }) {
@@ -21,6 +24,9 @@ function Sidebar({ role }: { role: Viewer['role'] }) {
     <nav className="workspace-nav" aria-label="Workspace">
       <NavLink to="/" end>
         <Film size={18} aria-hidden="true"/><span>Library</span>
+      </NavLink>
+      <NavLink to="/groups">
+        <Folder size={18} aria-hidden="true"/><span>Groups</span>
       </NavLink>
       {role === 'admin' && <NavLink to="/settings" aria-label="Workspace settings">
         <Settings2 size={18} aria-hidden="true"/><span>Settings</span>
@@ -45,45 +51,10 @@ function ThemeSwitch() {
   </button>
 }
 
-function Settings({ state }: { state: Workspace }) {
-  const queries = useQueryClient()
-  const save = useMutation({
-    mutationFn: (input: { publicUrl: string; allowSignups: boolean }) => request('settings', 'PATCH', input),
-    onSuccess: () => queries.invalidateQueries({ queryKey: workspace.queryKey }),
-  })
-
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const fields = new FormData(event.currentTarget)
-    save.mutate({ publicUrl: String(fields.get('publicUrl')), allowSignups: fields.has('allowSignups') })
-  }
-
-  return <section className="settings">
-    <title>Workspace settings | Clipped</title>
-    <meta name="description" content="Manage the Clipped workspace address and account registration."/>
-    <h1>Workspace settings</h1>
-    <form className="panel" onSubmit={submit}>
-      <fieldset disabled={save.isPending} onChange={() => save.reset()}>
-        <div className="field">
-          <label htmlFor="public-url">Public URL</label>
-          <input id="public-url" type="url" name="publicUrl" required defaultValue={state.publicUrl} aria-describedby="public-url-help"/>
-          <p className="hint" id="public-url-help">The address used in shared video links.</p>
-        </div>
-        <label className="checkbox">
-          <input type="checkbox" name="allowSignups" defaultChecked={state.allowSignups}/>
-          Allow new sign-ups
-        </label>
-        {save.error && <p role="alert">{save.error.message}</p>}
-        <div className="form-actions">
-          <button className="button">{save.isPending ? 'Saving…' : 'Save changes'}</button>
-          {save.isSuccess && <p role="status">Changes saved.</p>}
-        </div>
-      </fieldset>
-    </form>
-  </section>
-}
-
 function App() {
+  const watchSlug = useMatch('/v/:slug')?.params.slug
+  const groupSlug = useMatch('/g/:slug')?.params.slug
+  const publicPage = Boolean(watchSlug || groupSlug)
   const query = useQuery(workspace)
   const queries = useQueryClient()
   const logout = useMutation({
@@ -91,6 +62,9 @@ function App() {
     onSuccess: () => {
       queries.setQueryData(workspace.queryKey, state => state && { ...state, user: null })
       queries.removeQueries({ queryKey: ['videos'] })
+      queries.removeQueries({ queryKey: ['groups'] })
+      queries.removeQueries({ queryKey: ['clip-editor'] })
+      queries.removeQueries({ queryKey: ['watch'] })
       return queries.invalidateQueries({ queryKey: workspace.queryKey })
     },
   })
@@ -101,7 +75,7 @@ function App() {
   return <>
     <header className="site-header">
       <div className="bar">
-        <Brand/>
+        <Brand fullPage={publicPage}/>
         <div className="account-controls">
           {user && <button type="button" className="icon-button" aria-label="Sign out" title="Sign out" disabled={logout.isPending} onClick={() => logout.mutate()}>
             <LogOut size={18} aria-hidden="true"/>
@@ -110,7 +84,11 @@ function App() {
         </div>
       </div>
     </header>
-    <div className={user ? 'workspace-shell' : undefined}>
+    {publicPage ? <main className="watch-page">
+      {logout.error && <p role="alert">{logout.error.message}</p>}
+      {watchSlug ? <WatchPage slug={watchSlug} viewerKey={user?.id ?? 'guest'}/> :
+        groupSlug && <PublicGroupPage slug={groupSlug}/>}
+    </main> : <div className={user ? 'workspace-shell' : undefined}>
       {user && <Sidebar role={user.role}/>}
       <main>
         {logout.error && <p role="alert">{logout.error.message}</p>}
@@ -121,7 +99,10 @@ function App() {
           <button className="button" onClick={() => query.refetch()}>Try again</button>
         </section> : !state ? <p className="account" role="status">Opening workspace…</p> :
           <Routes>
-            <Route path="/" element={user ? <Library key={user.id} viewerId={user.id}/> : <Navigate to={entry} replace/>}/>
+            <Route path="/" element={user ? <Library key={user.id} viewerId={user.id} publicUrl={state.publicUrl}/> : <Navigate to={entry} replace/>}/>
+            <Route path="/groups" element={user ? <Groups key={user.id} viewerId={user.id}/> : <Navigate to={entry} replace/>}/>
+            <Route path="/groups/:id" element={user ? <GroupManager key={user.id} viewerId={user.id} publicUrl={state.publicUrl}/> : <Navigate to={entry} replace/>}/>
+            <Route path="/videos/:id/edit" element={user ? <Editor key={user.id} viewerId={user.id}/> : <Navigate to={entry} replace/>}/>
             <Route path="/setup" element={state.needsSetup ? <Account key="setup" mode="setup" state={state}/> : <Navigate to="/" replace/>}/>
             <Route path="/login" element={user || state.needsSetup ? <Navigate to="/" replace/> : <Account key="login" mode="login" state={state}/>}/>
             <Route path="/register" element={user || state.needsSetup || !state.allowSignups ? <Navigate to="/" replace/> : <Account key="register" mode="register" state={state}/>}/>
@@ -134,7 +115,7 @@ function App() {
             </section>}/>
           </Routes>}
       </main>
-    </div>
+    </div>}
   </>
 }
 

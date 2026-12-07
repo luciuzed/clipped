@@ -1,11 +1,14 @@
-import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { hash, verify } from '@node-rs/argon2'
-import { and, eq, gt, lt } from 'drizzle-orm'
+import { eq, lt } from 'drizzle-orm'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import type { Viewer, Workspace } from '@clipped/shared/types'
+import { type createSessionAuth, sessionCookie as key, viewerColumns as columns } from './auth.js'
 import { origin, type Config } from './config.js'
+import { registerGroups } from './groups.js'
+import { acceptsWriteOrigin } from './request-origin.js'
 import { sessions, settings, users } from './schema.js'
 import { registerVideos } from './videos.js'
 
@@ -16,32 +19,31 @@ const credentials = z.object({
 const sessionAge = 60 * 60 * 24 * 7
 const limit = { config: { rateLimit: { max: 12, timeWindow: '1 minute' } } }
 const fail = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode })
-const columns = { id: users.id, username: users.username, role: users.role }
-const key = 'clipped_session'
-
-export async function api(app: FastifyInstance, db: PostgresJsDatabase, setupToken: string, env: Config) {
-  const secret = env.SESSION_SECRET
-  const digest = (value: string) => (secret ? createHmac('sha256', secret) : createHash('sha256')).update(value).digest('hex')
+export async function api(
+  app: FastifyInstance, db: PostgresJsDatabase, setupToken: string, env: Config,
+  { digest, currentUser }: ReturnType<typeof createSessionAuth>,
+) {
   const fallbackHash = await hash(randomBytes(32))
-  async function currentUser(req: FastifyRequest): Promise<Viewer | null> {
-    const token = req.cookies[key]
-    if (!token) return null
-    const [user] = await db.select(columns).from(sessions).innerJoin(users, eq(sessions.userId, users.id))
-      .where(and(eq(sessions.digest, digest(token)), gt(sessions.expiresAt, new Date()))).limit(1)
-    return user ?? null
-  }
+  const secureCookie = (req: FastifyRequest) => req.headers.origin?.startsWith('https://') === true
   async function openSession(user: Viewer, req: FastifyRequest, reply: FastifyReply) {
     const token = randomBytes(32).toString('base64url')
     await db.insert(sessions).values({ digest: digest(token), userId: user.id, expiresAt: new Date(Date.now() + sessionAge * 1000) })
-    reply.setCookie(key, token, { httpOnly: true, sameSite: 'lax', secure: req.protocol === 'https', path: '/', maxAge: sessionAge })
+    reply.setCookie(key, token, { httpOnly: true, sameSite: 'lax', secure: secureCookie(req), path: '/', maxAge: sessionAge })
     return { user }
   }
   await db.delete(sessions).where(lt(sessions.expiresAt, new Date()))
   app.addHook('onRequest', async (req, reply) => {
     reply.header('Cache-Control', 'no-store')
-    if (!['GET','HEAD','OPTIONS'].includes(req.method) && req.headers.origin !== req.protocol + '://' + req.host) {
-      throw fail(403, 'Open this workspace in your browser and try again.')
+    if (['GET','HEAD','OPTIONS'].includes(req.method)) return
+    const source = req.headers.origin
+    const header = req.headers['sec-fetch-site']
+    const fetchSite = Array.isArray(header) ? header.join(',') : header
+    if (source && acceptsWriteOrigin(source, req.protocol, req.host, fetchSite)) return
+    if (source?.startsWith('https://') && req.protocol === 'http') {
+      const [state] = await db.select({ publicUrl: settings.publicUrl }).from(settings).where(eq(settings.id, 1))
+      if (acceptsWriteOrigin(source, req.protocol, req.host, fetchSite, state.publicUrl)) return
     }
+    throw fail(403, 'Open this workspace in your browser and try again.')
   })
   app.setErrorHandler((err: Error & { statusCode?: number }, _req, reply) => {
     if (err instanceof z.ZodError) return reply.code(400).send({ error: err.issues[0].message })
@@ -50,7 +52,9 @@ export async function api(app: FastifyInstance, db: PostgresJsDatabase, setupTok
     return reply.code(code).send({ error: code >= 500 ? 'The workspace could not complete this request.' : err.message })
   })
   await registerVideos(app, db, env, currentUser)
-  app.get('/health', async () => {
+  await registerGroups(app, db, currentUser)
+  app.get('/health', async (_req, reply) => {
+    reply.header('Access-Control-Allow-Origin', '*')
     const [row] = await db.select({ instanceId: settings.instanceId }).from(settings).where(eq(settings.id, 1))
     return { status: 'ok', database: 'connected', instanceId: row.instanceId }
   })
@@ -92,7 +96,7 @@ export async function api(app: FastifyInstance, db: PostgresJsDatabase, setupTok
   })
   app.post('/logout', async (req, reply) => {
     if (req.cookies[key]) await db.delete(sessions).where(eq(sessions.digest, digest(req.cookies[key])))
-    reply.clearCookie(key, { path: '/' }).code(204).send()
+    reply.clearCookie(key, { path: '/', secure: secureCookie(req), httpOnly: true, sameSite: 'lax' }).code(204).send()
   })
   app.patch('/settings', async req => {
     if ((await currentUser(req))?.role !== 'admin') throw fail(403, 'Administrator access is required.')

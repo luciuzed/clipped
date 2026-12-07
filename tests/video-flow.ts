@@ -1,6 +1,9 @@
 import { execFileSync } from 'node:child_process'
-import { expect, type APIRequestContext, type Page, type TestInfo } from '@playwright/test'
+import { expect, request as playwrightRequest, type APIRequestContext, type Page, type TestInfo } from '@playwright/test'
 import type { Clip } from '@clipped/shared/types'
+import { testVideoEditor } from './editor-flow'
+import { testVideoGroups } from './group-flow'
+import { testProcessingWatch, testSharedWatch } from './watch-flow'
 
 const tusVersion = { 'Tus-Resumable': '1.0.0' }
 
@@ -64,6 +67,7 @@ export async function testVideoLibrary(page: Page, anonymous: APIRequestContext,
   const [upload] = await list(request)
   const ready = await waitForState(request, upload.id, 'ready')
   await page.unroute(uploads)
+  expect(ready.access).toBe('link')
   expect(ready.description).toBe('Saved while the transfer was still active.')
   expect(ready.durationMs).toBeGreaterThan(1_000)
   expect(ready.width).toBe(256)
@@ -100,23 +104,23 @@ export async function testVideoLibrary(page: Page, anonymous: APIRequestContext,
   await page.keyboard.press('Escape')
   await expect(video).toBeHidden()
 
-  const reserve = async (filename: string, buffer: Buffer) => {
-    const reservation = await request.post('/api/videos', {
+  const reserve = async (filename: string, buffer: Buffer, client = request) => {
+    const reservation = await client.post('/api/videos', {
       headers, data: { filename, size: buffer.length, lastModified: 1_700_000_000_000 },
     })
     expect(reservation.status()).toBe(201)
     const clip: Clip = await reservation.json()
     return { clip, upload: '/api/uploads/' + clip.id }
   }
-  async function createUpload(uploadPath: string, size: number) {
-    const start = await request.post(uploadPath, {
+  async function createUpload(uploadPath: string, size: number, client = request) {
+    const start = await client.post(uploadPath, {
       headers: { ...headers, ...tusVersion, 'Upload-Length': String(size) },
     })
     expect(start.status()).toBe(201)
     expect(start.headers().location).toBe(uploadPath)
   }
-  function sendChunk(uploadPath: string, offset: number, body: Buffer) {
-    return request.patch(uploadPath, {
+  function sendChunk(uploadPath: string, offset: number, body: Buffer, client = request) {
+    return client.patch(uploadPath, {
       headers: { ...headers, ...tusVersion, 'Content-Type': 'application/offset+octet-stream', 'Upload-Offset': String(offset) },
       data: body,
     })
@@ -139,6 +143,7 @@ export async function testVideoLibrary(page: Page, anonymous: APIRequestContext,
   await createUpload(waiting.upload, portrait.length)
   expect((await sendChunk(waiting.upload, 0, portrait)).status()).toBe(204)
   expect(await waitForState(request, waiting.clip.id, 'processing')).toBeTruthy()
+  await testProcessingWatch(anonymous, waiting.clip)
   sql('DROP TRIGGER clipped_test_hold_job ON pgboss.job; DROP FUNCTION clipped_test_hold_job()')
   const pendingJob = () => sql(`
     SELECT j.id::text || ':' || j.state::text FROM pgboss.job j JOIN videos v ON j.id = v.job_id
@@ -154,12 +159,45 @@ export async function testVideoLibrary(page: Page, anonymous: APIRequestContext,
   expect(conflict.status()).toBe(409)
   await createUpload(pending.upload, portrait.length)
   const halfway = Math.floor(portrait.length / 2)
-  expect((await sendChunk(pending.upload, 0, portrait.subarray(0, halfway))).status()).toBe(204)
+  const partial = portrait.subarray(0, halfway)
+  expect((await sendChunk(pending.upload, 0, partial)).status()).toBe(204)
   expect((await anonymous.head(pending.upload, { headers: tusVersion })).status()).toBe(401)
-  execFileSync('docker', [...compose, 'restart', 'app'], { timeout: 30_000 })
+
+  const abandonedOwner = await playwrightRequest.newContext({ baseURL: origin })
+  let abandonedId: string
+  try {
+    const registered = await abandonedOwner.post('/api/register', {
+      headers, data: { username: 'expiry-fixture', password: 'expiry test password' },
+    })
+    expect(registered.status()).toBe(200)
+    const abandoned = await reserve('abandoned.webm', portrait, abandonedOwner)
+    abandonedId = abandoned.clip.id
+    await createUpload(abandoned.upload, portrait.length, abandonedOwner)
+    expect((await sendChunk(abandoned.upload, 0, partial, abandonedOwner)).status()).toBe(204)
+    await expect.poll(async () => (await list(abandonedOwner)).find(clip => clip.id === abandonedId)?.uploadedBytes).toBe(halfway)
+  } finally {
+    await abandonedOwner.dispose()
+  }
+  const partialFile = '/tmp/clipped-e2e/tmp/' + abandonedId
+  inside(compose, 'test', '-s', partialFile)
+  inside(compose, 'test', '-s', partialFile + '.json')
+
+  // Age both uploads while the app is stopped so the startup sweep sees the test timestamps.
+  execFileSync('docker', [...compose, 'stop', 'app'], { timeout: 30_000 })
+  const aged = sql(`
+    UPDATE videos SET updated_at = CURRENT_TIMESTAMP - CASE
+      WHEN id = '${abandonedId}'::uuid THEN INTERVAL '25 hours' ELSE INTERVAL '23 hours' END
+    WHERE id IN ('${abandonedId}'::uuid, '${pending.clip.id}'::uuid) AND status = 'uploading'
+    RETURNING id
+  `)
+  expect(aged.split('\n').sort()).toEqual([abandonedId, pending.clip.id].sort())
+  execFileSync('docker', [...compose, 'start', 'app'], { timeout: 30_000 })
   await expect.poll(async () => {
     try { return (await anonymous.get('/api/health', { timeout: 2000 })).status() } catch { return 0 }
   }, { timeout: 90_000 }).toBe(200)
+  await expect.poll(() => sql(`SELECT count(*) FROM videos WHERE id = '${abandonedId}'::uuid`)).toBe('0')
+  inside(compose, 'test', '!', '-e', partialFile)
+  inside(compose, 'test', '!', '-e', partialFile + '.json')
   expect(pendingJob()).toBe(waitingJob)
   sql(`
     UPDATE pgboss.job j SET start_after = CURRENT_TIMESTAMP
@@ -219,7 +257,31 @@ export async function testVideoLibrary(page: Page, anonymous: APIRequestContext,
     const image = page.getByRole('article', { name, exact: true }).locator('img')
     await expect.poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBeGreaterThan(0)
   }
+  const card = page.getByRole('article', { name: title, exact: true })
+  const actions = [
+    card.getByRole('button', { name: 'Play ' + title }),
+    card.getByRole('button', { name: 'Copy link' }),
+    card.getByRole('link', { name: 'Edit video ' + title }),
+    card.getByRole('button', { name: 'Edit ' + title, exact: true }),
+    card.getByRole('button', { name: 'Delete ' + title, exact: true }),
+  ]
+  const desktop = page.viewportSize()!
+  for (const width of [desktop.width, 360]) {
+    await page.setViewportSize({ width, height: desktop.height })
+    const [play, copy, editVideo, editDetails, remove] = await Promise.all(actions.map(action => action.boundingBox()))
+    if (!play || !copy || !editVideo || !editDetails || !remove) throw new Error('A clip card action is missing.')
+    expect(play.y).toBeCloseTo(copy.y, 0)
+    expect(play.x).toBeLessThan(copy.x)
+    expect(editVideo.y).toBeGreaterThan(play.y)
+    expect(editVideo.y).toBeCloseTo(editDetails.y, 0)
+    expect(editDetails.y).toBeCloseTo(remove.y, 0)
+    expect(editVideo.x).toBeLessThan(editDetails.x)
+    expect(editDetails.x).toBeLessThan(remove.x)
+  }
+  await page.setViewportSize(desktop)
   await page.screenshot({ path: info.outputPath('library-populated-desktop-dark.png') })
+  await testVideoGroups(page, anonymous, compose, origin, ready, portraitReady, info)
+  await testVideoEditor(page, anonymous, compose, origin, ready, sql, info)
   await page.getByRole('button', { name: 'Edit ' + title }).click()
   const editor = page.getByRole('dialog', { name: 'Edit video details' })
   await editor.getByLabel('Title').fill('Evening clip, revised')
@@ -232,5 +294,5 @@ export async function testVideoLibrary(page: Page, anonymous: APIRequestContext,
     'tmp/' + ready.id, 'tmp/' + ready.id + '.json', 'originals/' + ready.id,
     'videos/' + ready.id + '.mp4', 'videos/' + ready.id + '-discord.mp4', 'thumbs/' + ready.id + '.jpg',
   ]) inside(compose, 'test', '!', '-e', '/tmp/clipped-e2e/' + path)
-  return portraitReady.id
+  return testSharedWatch(page, anonymous, origin, portraitReady, info)
 }

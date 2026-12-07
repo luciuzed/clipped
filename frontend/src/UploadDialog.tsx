@@ -2,24 +2,28 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { FileVideo, Upload as UploadIcon } from 'lucide-react'
 import { Upload } from 'tus-js-client'
-import type { Clip } from '@clipped/shared/types'
-import { ClipFields, ClipModal, ClipProgress } from './clip-controls'
+import { clipShareUrl, needsPublicHttps } from '@clipped/shared/links'
+import type { Clip, GroupSummary } from '@clipped/shared/types'
+import { ClipAccessField, ClipFields, ClipModal, ClipProgress, GroupField } from './clip-controls'
 import type { ClipDetails } from './clip-controls'
 import { request } from './client'
+import { CopyLinkButton } from './sharing'
 
 const megabyte = 1024 * 1024
 const uploadChunk = 50 * megabyte
 const videoTypes = 'video/*,.mkv,.avi,.ts,.m4v,.ogv,.mts,.m2ts,.wmv,.webm,.mov,.mpg,.mpeg,.flv'
 
 function detailsFromClip(clip?: Clip): ClipDetails {
-  return { title: clip?.title ?? '', description: clip?.description ?? '' }
+  return { title: clip?.title ?? '', description: clip?.description ?? '', access: clip?.access ?? 'link' }
 }
 
-export function UploadDialog({ resume, clips, maxUploadBytes, onCreated, onTransferChange, onRefresh, onClose }: {
+export function UploadDialog({ resume, clips, publicUrl, maxUploadBytes, groups, onClipChange, onTransferChange, onRefresh, onClose }: {
   resume?: Clip
   clips: Clip[]
   maxUploadBytes: number
-  onCreated: (clip: Clip) => void
+  groups: GroupSummary[]
+  publicUrl: string
+  onClipChange: (clip: Clip) => void
   onTransferChange: (id: string | null) => void
   onRefresh: () => void
   onClose: () => void
@@ -39,10 +43,12 @@ export function UploadDialog({ resume, clips, maxUploadBytes, onCreated, onTrans
   const [transferPercent, setTransferPercent] = useState(0)
   const [cancelPrompt, setCancelPrompt] = useState(false)
   const [error, setError] = useState('')
+  const [groupId, setGroupId] = useState('')
 
   const clip = clips.find(item => item.id === reservation?.id) ?? reservation
   const status = clip?.status === 'uploading' && uploaded ? 'processing' : clip?.status ?? 'uploading'
-  const dirty = details.title !== savedDetails.title || details.description !== savedDetails.description
+  const dirty = details.title !== savedDetails.title || details.description !== savedDetails.description ||
+    details.access !== savedDetails.access
   const progress = status === 'uploading'
     ? Math.min(99, Math.max(transferPercent, clip ? clip.uploadedBytes / clip.sourceSize * 100 : 0))
     : clip?.status === 'uploading' ? 0 : clip?.progress ?? 0
@@ -60,7 +66,7 @@ export function UploadDialog({ resume, clips, maxUploadBytes, onCreated, onTrans
     onSuccess: updated => {
       setSavedDetails(detailsFromClip(updated))
       setDetails(detailsFromClip(updated))
-      onRefresh()
+      onClipChange(updated)
     },
   })
 
@@ -126,7 +132,7 @@ export function UploadDialog({ resume, clips, maxUploadBytes, onCreated, onTrans
       setError('Shorten the filename to 255 characters or fewer.')
       return
     }
-    if (clip && (file.name.trim() !== clip.sourceFilename || file.size !== clip.sourceSize || file.lastModified !== clip.sourceModified)) {
+    if (clip && (file.name !== clip.sourceFilename || file.size !== clip.sourceSize || file.lastModified !== clip.sourceModified)) {
       setError('Select the original file to resume this upload.')
       return
     }
@@ -136,9 +142,10 @@ export function UploadDialog({ resume, clips, maxUploadBytes, onCreated, onTrans
     setSource(file)
     try {
       const video = clip ?? await request<Clip>('videos', 'POST', {
-        filename: file.name, size: file.size, lastModified: file.lastModified,
+        filename: file.name, size: file.size, lastModified: file.lastModified, access: details.access,
+        groupId: groupId || null,
       })
-      if (!clip) onCreated(video)
+      if (!clip) onClipChange(video)
       if (!mounted.current) return
       if (!clip) {
         setReservation(video)
@@ -175,8 +182,15 @@ export function UploadDialog({ resume, clips, maxUploadBytes, onCreated, onTrans
   const filename = clip?.sourceFilename ?? source?.name
   const size = clip?.sourceSize ?? source?.size
   const canSelect = !transferring && (!clip || status === 'uploading') && !cancelPrompt
+  const shareUrl = clip?.status === 'ready' && clip.access === 'link' && !dirty && !save.isPending
+    ? clipShareUrl(publicUrl, clip.slug, clip.version) : null
 
   return <ClipModal title={resume ? 'Resume upload' : 'Upload video'} closeLabel="Close upload" onDismiss={closeUpload}>
+    {!clip && !transferring && <ClipAccessField access={details.access} onChange={access => {
+      setDetails({ ...details, access })
+      setSavedDetails({ ...savedDetails, access })
+    }}/>}
+    {!clip && !transferring && <GroupField groupId={groupId} groups={groups} onChange={setGroupId}/>}
     {canSelect && (!clip || !source) && <div className={dragging ? 'upload-drop is-dragging' : 'upload-drop'}
       onDragOver={event => {
         if (!event.dataTransfer.types.includes('Files')) return
@@ -237,5 +251,9 @@ export function UploadDialog({ resume, clips, maxUploadBytes, onCreated, onTrans
         </div>
       </fieldset>
     </form>}
+    {shareUrl && <div className="share-action">
+      <CopyLinkButton href={shareUrl}/>
+      {needsPublicHttps(publicUrl) && <p className="hint">Discord previews need a public HTTPS address.</p>}
+    </div>}
   </ClipModal>
 }

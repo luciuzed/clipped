@@ -3,22 +3,27 @@ import { rm, stat, statfs } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { FileStore } from '@tus/file-store'
 import { Server } from '@tus/server'
-import { and, desc, eq, sql } from 'drizzle-orm'
+import { and, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import type { Clip, Viewer } from '@clipped/shared/types'
 import type { Config } from './config.js'
-import { clipPaths } from './media.js'
-import { videos } from './schema.js'
+import { registerEditor } from './editor.js'
+import { resolveGroupPosition } from './groups.js'
+import { clipPaths, readDiscordDimensions } from './media.js'
+import { audioAssets, users, videos } from './schema.js'
 import { mib, startVideoQueue } from './video-queue.js'
 
 const params = z.object({ id: z.uuid().refine(value => value === value.toLowerCase()) })
 const withoutNull = (value: string) => !value.includes(String.fromCharCode(0))
+const access = z.enum(['link', 'private'])
 const details = z.object({
   title: z.string().trim().min(1).max(200).refine(withoutNull, 'Use a valid title.'),
   description: z.string().trim().max(2000).refine(withoutNull, 'Use a valid description.'),
-})
+  access,
+  groupId: z.uuid().nullable(),
+}).partial().refine(value => Object.keys(value).length > 0, 'Provide the details to change.')
 const reservation = z.object({
   filename: z.string().min(1).max(255).refine(value => value.trim() && Array.from(value).every(character => {
     const code = character.charCodeAt(0)
@@ -26,6 +31,8 @@ const reservation = z.object({
   }), 'Choose a file with a valid name.'),
   size: z.int().positive('Choose a video file that is not empty.'),
   lastModified: z.int().nonnegative(),
+  access: access.default('link'),
+  groupId: z.uuid().nullable().optional(),
 })
 const tusVersion = '1.0.0'
 const maxChunk = 50 * mib
@@ -35,7 +42,8 @@ const transferLockKey = (id: string) => sql`hashtextextended(${id}, 0)`
 
 function clip(row: typeof videos.$inferSelect): Clip {
   return {
-    id: row.id, title: row.title, description: row.description,
+    id: row.id, slug: row.slug, version: row.version, access: row.access, groupId: row.groupId, editStatus: row.editStatus,
+    title: row.title, description: row.description,
     sourceFilename: row.sourceFilename, sourceSize: row.sourceSize, sourceModified: row.sourceModified,
     uploadedBytes: row.uploadedBytes, status: row.status, progress: row.progress, error: row.error,
     durationMs: row.durationMs, sizeBytes: row.sizeBytes, width: row.width, height: row.height,
@@ -59,6 +67,7 @@ export async function registerVideos(
 ) {
   const maxUploadBytes = env.MAX_UPLOAD_MB * mib
   const queue = await startVideoQueue(db, env, app.log)
+  const maintenanceAbort = new AbortController()
   let maintenance = Promise.resolve()
   let sweeping = false
   const store = new FileStore({ directory: resolve(env.DATA_DIR, 'tmp') })
@@ -98,10 +107,30 @@ export async function registerVideos(
     await queue.markFailedJobs()
   }
 
+  async function backfillDiscordDimensions() {
+    const missing = and(eq(videos.status, 'ready'), isNotNull(videos.discordPath), isNull(videos.discordWidth))
+    const legacy = await db.select({ id: videos.id }).from(videos).where(missing).limit(16)
+    for (const { id } of legacy) {
+      if (maintenanceAbort.signal.aborted) return
+      const size = await readDiscordDimensions(env.DATA_DIR, id, maintenanceAbort.signal).catch(error => {
+        if (!maintenanceAbort.signal.aborted) app.log.warn({ err: error, videoId: id }, 'Legacy Discord copy is unreadable')
+        return null
+      })
+      if (maintenanceAbort.signal.aborted) return
+      if (size) {
+        await db.update(videos).set({ discordWidth: size.width, discordHeight: size.height })
+          .where(and(missing, eq(videos.id, id)))
+      } else {
+        await db.update(videos).set({ discordPath: null, discordFallback: true }).where(and(missing, eq(videos.id, id)))
+      }
+    }
+  }
+
   function runMaintenance() {
     if (sweeping) return
     sweeping = true
     maintenance = sweepUploads()
+      .then(backfillDiscordDimensions)
       .catch(err => { app.log.error({ err }, 'Video maintenance failed') })
       .finally(() => { sweeping = false })
   }
@@ -109,6 +138,7 @@ export async function registerVideos(
   timer.unref()
   app.addHook('onClose', async () => {
     clearInterval(timer)
+    maintenanceAbort.abort()
     await maintenance
     await queue.stop()
   })
@@ -122,11 +152,15 @@ export async function registerVideos(
   async function owned(req: FastifyRequest) {
     const user = await requireUser(req)
     const { id } = params.parse(req.params)
-    return { id, filter: and(eq(videos.id, id), eq(videos.ownerId, user.id)) }
+    return { id, ownerId: user.id, filter: and(eq(videos.id, id), eq(videos.ownerId, user.id)) }
   }
 
-  async function removeFiles(id: string) {
-    await Promise.all(Object.values(clipPaths(id)).map(path => rm(resolve(env.DATA_DIR, path), { force: true })))
+  async function removeFiles(id: string, audio: string[] = []) {
+    const { tmp, ...files } = clipPaths(id)
+    await Promise.all([
+      ...[...Object.values(files), ...audio].map(path => rm(resolve(env.DATA_DIR, path), { force: true })),
+      ...[tmp, 'videos/' + id, 'thumbs/' + id].map(path => rm(resolve(env.DATA_DIR, path), { recursive: true, force: true })),
+    ])
   }
 
   await app.register(import('@fastify/static'), { root: env.DATA_DIR, serve: false })
@@ -144,31 +178,51 @@ export async function registerVideos(
     if (disk.bavail * disk.bsize < input.size * 2 + 64 * mib) {
       return reply.code(507).send({ error: 'There is not enough disk space to accept this video.' })
     }
-    const [row] = await db.insert(videos).values({
-      ownerId: user.id, slug: randomBytes(12).toString('base64url'),
-      title: input.filename.trim().slice(0, 200).trimEnd(), sourceFilename: input.filename,
-      sourceSize: input.size, sourceModified: input.lastModified,
-    }).onConflictDoNothing().returning()
+    const row = await db.transaction(async tx => {
+      const groupPosition = input.groupId ? await resolveGroupPosition(tx, user.id, input.groupId) : null
+      const [created] = await tx.insert(videos).values({
+        ownerId: user.id, slug: randomBytes(9).toString('base64url'), access: input.access,
+        groupId: input.groupId ?? null, groupPosition,
+        title: input.filename.trim().slice(0, 200).trimEnd(), sourceFilename: input.filename,
+        sourceSize: input.size, sourceModified: input.lastModified,
+      }).onConflictDoNothing().returning()
+      return created
+    })
     if (!row) throw fail(409, 'Resume or cancel your current upload first.')
     return reply.code(201).send(clip(row))
   })
 
   app.patch('/videos/:id', async req => {
-    const { filter } = await owned(req)
-    const input = details.parse(req.body)
-    const [row] = await db.update(videos).set(input).where(filter).returning()
+    const { filter, ownerId } = await owned(req)
+    const { groupId, ...input } = details.parse(req.body)
+    const update = { ...input, version: sql`${videos.version} + 1` }
+    if (groupId !== undefined) {
+      return db.transaction(async tx => {
+        await tx.select({ id: users.id }).from(users).where(eq(users.id, ownerId)).for('update')
+        const [current] = await tx.select({ groupId: videos.groupId, groupPosition: videos.groupPosition })
+          .from(videos).where(filter).for('update')
+        if (!current) throw fail(404, 'Clip not found.')
+        const groupPosition = groupId === current.groupId ? current.groupPosition :
+          groupId ? await resolveGroupPosition(tx, ownerId, groupId) : null
+        const [row] = await tx.update(videos).set({ ...update, groupId, groupPosition }).where(filter).returning()
+        return clip(row)
+      })
+    }
+    const [row] = await db.update(videos).set(update).where(filter).returning()
     if (!row) throw fail(404, 'Clip not found.')
     return clip(row)
   })
 
   app.delete('/videos/:id', async (req, reply) => {
-    const { id, filter } = await owned(req)
+    const { id, filter, ownerId } = await owned(req)
     await db.transaction(async tx => {
       await tx.execute(sql`select pg_advisory_xact_lock(${transferLockKey(id)})`)
+      await tx.select({ id: users.id }).from(users).where(eq(users.id, ownerId)).for('update')
       const [row] = await tx.select().from(videos).where(filter).for('update')
       if (!row) throw fail(404, 'Clip not found.')
-      if (row.status === 'processing') throw fail(409, 'Wait for processing to finish before deleting this clip.')
-      await removeFiles(id)
+      if (row.status === 'processing' || row.editStatus === 'rendering') throw fail(409, 'Wait for processing to finish before deleting this clip.')
+      const assets = await tx.select({ path: audioAssets.path }).from(audioAssets).where(eq(audioAssets.videoId, id))
+      await removeFiles(id, assets.map(asset => asset.path))
       await tx.delete(videos).where(filter)
     })
     return reply.code(204).send()
@@ -196,11 +250,12 @@ export async function registerVideos(
     app.get('/videos/:id/' + route, async (req, reply) => {
       const { filter } = await owned(req)
       const [row] = await db.select().from(videos).where(filter)
-      const path = row?.[field]
+      const path = field === 'basePath' ? row?.outputPath ?? row?.basePath : row?.[field]
       if (row?.status !== 'ready' || !path) throw fail(404, 'Media not found.')
       return reply.type(type).header('X-Content-Type-Options', 'nosniff').sendFile(path, { cacheControl: false })
     })
   }
+  await app.register(async scope => registerEditor(scope, db, env, currentUser, queue))
 
   app.route({
     method: ['POST', 'HEAD', 'PATCH', 'OPTIONS'],

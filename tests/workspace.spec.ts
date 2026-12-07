@@ -2,6 +2,8 @@ import { execFileSync } from 'node:child_process'
 import { test, expect } from '@playwright/test'
 import type { Locator, Page } from '@playwright/test'
 import { testVideoLibrary } from './video-flow'
+import { testDomainCheck, testPrivateWatch } from './watch-flow'
+import { testBrowserHttps } from './https-flow'
 
 async function expectBlueButton(control: Locator, hovered = false) {
   await expect(control).toHaveCSS('background-color', hovered ? 'rgb(49, 95, 215)' : 'rgb(56, 107, 237)')
@@ -21,6 +23,8 @@ async function expectSurfaceHover(control: Locator, color: string, shade: string
 async function expectWorkspaceLayout(page: Page, themeButtonName: string) {
   const header = page.getByRole('banner')
   const sidebar = page.getByRole('complementary')
+  await expect(header).toHaveCSS('background-color', await sidebar.evaluate(element => getComputedStyle(element).backgroundColor))
+  await expect(header).toHaveCSS('border-bottom-color', await sidebar.evaluate(element => getComputedStyle(element).borderInlineEndColor))
   const brand = header.getByRole('link', { name: 'Clipped home' })
   const themeButton = header.getByRole('button', { name: themeButtonName })
   const [headerBox, sidebarBox, brandBox, themeBox] = await Promise.all([
@@ -33,7 +37,7 @@ async function expectWorkspaceLayout(page: Page, themeButtonName: string) {
   expect(headerBox.x + headerBox.width - (themeBox.x + themeBox.width)).toBeCloseTo(16, 0)
 }
 
-test('workspace setup, account permissions, and resumable video library', async ({ page: initialPage, request }, info) => {
+test('workspace setup, permissions, video processing, sharing, groups and editing', async ({ page: initialPage, request, playwright }, info) => {
   test.setTimeout(240_000)
   let page = initialPage
   const token = process.env.SETUP_TOKEN
@@ -73,6 +77,22 @@ test('workspace setup, account permissions, and resumable video library', async 
   await expect(page.getByRole('heading', { name: 'Your clip library' })).toBeVisible()
   await expect(page).toHaveTitle('Your clip library | Clipped')
   await expect(page.getByRole('heading', { name: 'No clips yet' })).toBeVisible()
+  const tunnel = await playwright.request.newContext({ baseURL: origin })
+  try {
+    const externalOrigin = 'https://clipped-local.trycloudflare.com'
+    const tunnelHeaders = { host: 'clipped-local.trycloudflare.com', origin: externalOrigin }
+    const signIn = await tunnel.post('/api/login', {
+      headers: { ...tunnelHeaders, 'Sec-Fetch-Site': 'same-origin' }, data: creds,
+    })
+    expect(signIn.status()).toBe(200)
+    expect(signIn.headers()['set-cookie']).toMatch(/; Secure(?:;|$)/i)
+    const crossSite = await tunnel.post('/api/login', {
+      headers: { ...tunnelHeaders, 'Sec-Fetch-Site': 'cross-site' }, data: creds,
+    })
+    expect(crossSite.status()).toBe(403)
+  } finally {
+    await tunnel.dispose()
+  }
   const navigation = page.getByRole('complementary').getByRole('navigation', { name: 'Workspace' })
   const libraryLink = navigation.getByRole('link', { name: 'Library' })
   const settingsLink = navigation.getByRole('link', { name: 'Workspace settings' })
@@ -119,7 +139,9 @@ test('workspace setup, account permissions, and resumable video library', async 
   await page.getByLabel('Allow new sign-ups').check()
   await page.getByRole('button', { name: 'Save changes' }).click()
   await expect(page.getByRole('status').filter({hasText:'Changes saved.'})).toBeVisible()
+  await testDomainCheck(page, origin)
   const compose = ['compose','-p',project,'-f','docker-compose.dev.yml','-f','tests/compose.e2e.yml','--profile','app']
+  await testBrowserHttps(page, compose, origin, creds)
   const browserContext = page.context()
   await page.close()
   execFileSync('docker',[...compose,'restart','app'])
@@ -137,7 +159,7 @@ test('workspace setup, account permissions, and resumable video library', async 
   await page.getByLabel('Password').fill(creds.password)
   await page.getByLabel('Password').press('Enter')
   await expect(page.getByRole('heading', { name: 'Your clip library' })).toBeVisible()
-  const ownerClipId = await testVideoLibrary(page, request, compose, origin, info)
+  const ownerClip = await testVideoLibrary(page, request, compose, origin, info)
   await page.getByRole('button', { name:'Sign out' }).click()
   await page.getByRole('link', { name:'Create an account' }).click()
   await page.getByLabel('Username').fill('member')
@@ -145,9 +167,10 @@ test('workspace setup, account permissions, and resumable video library', async 
   await page.getByRole('button', { name: 'Create account' }).click()
   await expect(page.getByRole('heading', { name: 'Your clip library' })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'No clips yet' })).toBeVisible()
-  expect((await page.request.get('/api/videos/' + ownerClipId + '/preview')).status()).toBe(404)
-  expect((await page.request.get('/api/videos/' + ownerClipId + '/thumbnail')).status()).toBe(404)
-  expect((await page.request.delete('/api/videos/' + ownerClipId, { headers: { origin } })).status()).toBe(404)
+  expect((await page.request.get('/api/videos/' + ownerClip.id + '/preview')).status()).toBe(404)
+  expect((await page.request.get('/api/videos/' + ownerClip.id + '/thumbnail')).status()).toBe(404)
+  expect((await page.request.delete('/api/videos/' + ownerClip.id, { headers: { origin } })).status()).toBe(404)
+  await testPrivateWatch(page.request, ownerClip)
   await expect(page.getByRole('navigation', { name: 'Workspace' }).getByRole('link', { name: 'Workspace settings' })).toHaveCount(0)
   await page.goto('/settings')
   await expect(page).toHaveURL('/')
