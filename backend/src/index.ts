@@ -15,9 +15,15 @@ import { settings } from './schema.js'
 import { registerWatch } from './watch.js'
 
 const serverRoute = /^\/(?:api|v|g|media)(?:\/|$)/
+const contentPolicy = [
+  "default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:", "media-src 'self' blob:", "connect-src 'self' https:",
+  "object-src 'none'", "base-uri 'none'", "form-action 'self'",
+].join('; ')
 
 async function main() {
   const env = readConfig()
+  if (env.production && !process.argv.includes('--built')) throw new Error('Use npm start to serve the compiled app in production.')
   for (const tool of ['ffmpeg','ffprobe']) {
     try { execFileSync(tool, ['-version'], { stdio: 'ignore', timeout: 10000 }) }
     catch { throw new Error(tool + ' is missing or could not run. See the prerequisites in run.md.') }
@@ -25,14 +31,20 @@ async function main() {
   await Promise.all(['tmp','originals','videos','thumbs','audio'].map(dir => mkdir(resolve(env.DATA_DIR, dir), { recursive: true })))
   const client = postgres(env.DATABASE_URL, { connect_timeout: 5, onnotice: () => {} })
   const db = drizzle(client)
-  const app = Fastify({ logger: true, logController: new LogController({ disableRequestLogging: true }), trustProxy: env.TRUST_PROXY })
+  const app = Fastify({
+    logger: true, logController: new LogController({ disableRequestLogging: true }),
+    trustProxy: env.TRUST_PROXY, requestTimeout: env.production ? 600_000 : 0,
+  })
   app.addHook('onClose', async () => { await client.end({ timeout: 5 }) })
   try {
     await migrate(db, { migrationsFolder: resolve('backend/migrations') })
     await db.insert(settings).values({ id: 1, publicUrl: env.PUBLIC_URL }).onConflictDoNothing()
     const [state] = await db.select().from(settings)
     const token = randomBytes(32).toString('base64url')
-    app.addHook('onRequest', async (_req, reply) => { reply.header('Referrer-Policy', 'no-referrer') })
+    app.addHook('onRequest', async (_req, reply) => {
+      reply.header('Referrer-Policy', 'no-referrer')
+      if (env.production) reply.header('X-Content-Type-Options', 'nosniff').header('Content-Security-Policy', contentPolicy)
+    })
     await app.register(cookie)
     await app.register(rateLimit, { global: false })
     const auth = createSessionAuth(db, env.SESSION_SECRET)
@@ -56,7 +68,10 @@ async function main() {
     await app.register(async scope => registerWatch(scope, db, env.DATA_DIR, auth.currentUser, renderHtml))
     app.all('/api/*', async (_req, reply) => reply.code(404).send({ error: 'Unknown API route.' }))
     await app.listen({ port: env.PORT, host: env.HOST })
-    if (!state.initialized) console.info('First-run setup: http://localhost:' + env.PORT + '/setup?token=' + token)
+    if (!state.initialized) {
+      const setupOrigin = env.production ? env.PUBLIC_URL : 'http://localhost:' + env.PORT
+      console.info('First-run setup: ' + setupOrigin + '/setup?token=' + token)
+    }
     function shutdown() {
       const timeout = setTimeout(() => process.exit(1), 10000)
       timeout.unref()
@@ -68,4 +83,4 @@ async function main() {
     throw error
   }
 }
-main().catch(error => { console.error('Startup failed. Check the database and prerequisites in run.md.', error); process.exit(1) })
+main().catch(error => { console.error('Startup failed. Check configuration and prerequisites in run.md or deploy.md.', error); process.exit(1) })

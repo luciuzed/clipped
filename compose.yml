@@ -1,0 +1,82 @@
+name: clipped
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?Set POSTGRES_ADMIN_PASSWORD in .env.production}
+      CLIPPED_DB_PASSWORD: ${CLIPPED_DB_PASSWORD:?Set CLIPPED_DB_PASSWORD in .env.production}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+      - ./deployment/init-db.sh:/docker-entrypoint-initdb.d/init-db.sh:ro
+    networks: [database]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "clipped"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  app:
+    image: ${CLIPPED_IMAGE:-clipped:local}
+    build: .
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 20s
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec
+    environment:
+      PUBLIC_URL: https://${CLIPPED_DOMAIN:?Set CLIPPED_DOMAIN in .env.production}
+      DATABASE_URL: postgres://clipped:${CLIPPED_DB_PASSWORD:?Set CLIPPED_DB_PASSWORD in .env.production}@db:5432/clipped
+      SESSION_SECRET: ${SESSION_SECRET:?Set SESSION_SECRET in .env.production}
+      TRUST_PROXY: ${CLIPPED_PROXY_IP:-172.31.248.2}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-2048}
+      MAX_DURATION_MIN: ${MAX_DURATION_MIN:-120}
+      DISCORD_EMBED_MAX_MB: ${DISCORD_EMBED_MAX_MB:-80}
+    volumes:
+      - media:/data
+    networks: [proxy, database]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      CLIPPED_DOMAIN: ${CLIPPED_DOMAIN:?Set CLIPPED_DOMAIN in .env.production}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deployment/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      public: {}
+      proxy:
+        ipv4_address: ${CLIPPED_PROXY_IP:-172.31.248.2}
+    depends_on:
+      app:
+        condition: service_healthy
+
+volumes:
+  postgres:
+  media:
+  caddy_data:
+  caddy_config:
+
+networks:
+  public:
+  proxy:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${CLIPPED_PROXY_SUBNET:-172.31.248.0/28}
+          ip_range: ${CLIPPED_PROXY_POOL:-172.31.248.8/29}
+  database:
+    internal: true

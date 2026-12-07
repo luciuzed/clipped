@@ -15,5 +15,14 @@ try {
     stdio: 'inherit', env: { ...process.env, SETUP_TOKEN: token, TEST_PROJECT: project,
       PW_BROWSER: process.env.PW_BROWSER || (existsSync(edge) ? edge : '') },
   })
-} catch (error) { console.error(error.message); process.exitCode = 1 }
+} catch (error) {
+  console.error(error.message)
+  try {
+    const logs = compose('logs', '--no-color', '--tail', '25', 'app')
+    console.error(logs.replace(/(setup\?token=)[\w-]+/g, '$1[redacted]'))
+  } catch {
+    // The app container may not have been created.
+  }
+  process.exitCode = 1
+}
 finally { compose('down','-v') }

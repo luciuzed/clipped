@@ -17,7 +17,8 @@
     "typecheck": "tsc -p frontend && tsc -p backend",
     "lint": "eslint frontend/src backend/src shared tests",
     "test": "vitest run backend/test",
-    "test:e2e": "node tests/run-e2e.mjs"
+    "test:e2e": "node tests/run-e2e.mjs",
+    "test:production": "node tests/production-smoke.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.0",
