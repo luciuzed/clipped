@@ -1,0 +1,48 @@
+name: clipped
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    env_file: .env.database
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    configs:
+      - source: create_database
+        target: /docker-entrypoint-initdb.d/clipped.sql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "clipped"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  app:
+    build: .
+    restart: unless-stopped
+    env_file: .env.production
+    init: true
+    stop_grace_period: 20s
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec
+    ports:
+      - "3000:3000"
+    volumes:
+      - media:/data
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  postgres:
+  media:
+
+configs:
+  create_database:
+    content: |
+      \getenv password CLIPPED_DB_PASSWORD
+      CREATE ROLE clipped LOGIN PASSWORD :'password';
+      CREATE DATABASE clipped OWNER clipped;
+      REVOKE ALL ON DATABASE clipped FROM PUBLIC;
