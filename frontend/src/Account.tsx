@@ -63,8 +63,9 @@ function SetupInstructions() {
         <small role="status">{copyStatus}</small>
       </div>
       <p className="hint setup-help">
-        Look for “First-run setup” in the logs. In development, check the terminal running{' '}
-        <code>npm run dev</code>.
+        Look for “First-run setup” in the logs. For Docker development, use{' '}
+        <code>docker compose -f docker-compose.dev.yml logs app</code>. For local development, check the
+        terminal running <code>npm run dev</code>.
       </p>
     </section>
   )
