@@ -7,7 +7,7 @@ RUN apt-get update \
 
 FROM node:24-bookworm-slim AS workspace
 WORKDIR /app
-COPY package.json package-lock.json ./
+COPY package.json package-lock.json LICENSE ./
 COPY backend/package.json backend/package.json
 COPY frontend/package.json frontend/package.json
 COPY shared/package.json shared/package.json
@@ -32,7 +32,7 @@ FROM base AS runtime
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=3000 DATA_DIR=/data
 COPY --from=dependencies /app/node_modules ./node_modules
 COPY --from=dependencies /app/backend ./backend
-COPY --from=dependencies /app/package.json ./package.json
+COPY --from=dependencies /app/package.json /app/LICENSE ./
 COPY --from=build /app/shared ./shared
 COPY --from=build /app/backend/dist ./backend/dist
 COPY --from=build /app/backend/migrations ./backend/migrations

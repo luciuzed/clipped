@@ -1,0 +1,16 @@
+Clipped third-party notices
+
+DINish
+The font license and copyright notice are in OFL-DINish.txt.
+
+Lucide
+The licenses and copyright notices for Lucide icons and the portions
+derived from Feather are in LUCIDE-LICENSE.txt.
+
+Sample video
+The README screenshot shows the MDN sample video.
+https://interactive-examples.mdn.mozilla.net/pages/tabbed/video.html
+
+Bundled libraries
+Production builds include the frontend dependency licenses in
+THIRD-PARTY-NOTICES.txt alongside this file.
