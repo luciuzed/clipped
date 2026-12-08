@@ -6,7 +6,7 @@ import { Check, Copy } from 'lucide-react'
 import type { Workspace } from '@clipped/shared/types'
 import { request, workspace } from './client'
 
-const setupCommand = 'docker compose -f docker-compose.dev.yml logs app'
+const setupCommand = 'docker compose --env-file .env.production logs app'
 const forms = {
   setup: { title: 'Create your workspace', description: 'Create the first administrator account for Clipped.', submit: 'Create workspace' },
   login: { title: 'Welcome back', description: 'Sign in to your Clipped video library.', submit: 'Sign in' },
@@ -30,7 +30,7 @@ function SetupInstructions() {
     <meta name="description" content="Find the one-time link to set up your Clipped workspace."/>
     <h1>Open your workspace</h1>
     <p className="intro">Open the one-time setup link from your server logs.</p>
-    <p>Using Docker? Run this from the project folder.</p>
+    <p>In Portainer, open the app container logs. Using Docker Compose from the terminal? Run this from the stack folder.</p>
     <pre><code>{setupCommand}</code></pre>
     <div className="form-actions">
       <button className="button" onClick={copyCommand}>
@@ -39,7 +39,7 @@ function SetupInstructions() {
       </button>
       <small role="status">{copyStatus}</small>
     </div>
-    <p className="hint setup-help">Running Node directly? Look for “First-run setup” in the app terminal.</p>
+    <p className="hint setup-help">Look for “First-run setup” in the logs. In development, use <code>docker compose -f docker-compose.dev.yml logs app</code>.</p>
   </section>
 }
 

@@ -23,11 +23,27 @@ describe('production configuration', () => {
     expect(parseConfig({ ...production, TRUST_PROXY: '172.31.248.2' }).TRUST_PROXY).toEqual(['172.31.248.2'])
   })
 
+  it('supports LAN HTTP and encodes the Compose database password', () => {
+    const password = 'raw:/?#[]@% password'
+    const config = parseConfig({
+      ...production,
+      PUBLIC_URL: 'http://192.168.18.100:3000',
+      DATABASE_URL: undefined,
+      CLIPPED_DB_PASSWORD: password,
+    })
+    expect(config.PUBLIC_URL).toBe('http://192.168.18.100:3000')
+    const database = new URL(config.DATABASE_URL)
+    expect(database.host).toBe('db:5432')
+    expect(database.pathname).toBe('/clipped')
+    expect(decodeURIComponent(database.password)).toBe(password)
+    expect(parseConfig({ ...production, CLIPPED_DB_PASSWORD: password }).DATABASE_URL).toBe(production.DATABASE_URL)
+  })
+
   it.each([
     { SESSION_SECRET: 'short' },
     { DATABASE_URL: undefined },
     { DATABASE_URL: 'https://clips.example/database' },
-    { PUBLIC_URL: 'http://clips.example' },
+    { PUBLIC_URL: 'ftp://clips.example' },
     { PUBLIC_URL: undefined },
   ])('rejects incomplete or insecure production settings (%j)', override => {
     expect(() => parseConfig({ ...production, ...override })).toThrow()

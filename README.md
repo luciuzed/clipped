@@ -21,12 +21,25 @@ Clipped is a self-hosted video workspace. Resume interrupted uploads, organize c
 
 ## Install with Docker Compose
 
-The public [`luciuzed/clipped:latest` image](https://hub.docker.com/r/luciuzed/clipped/tags) contains the app and media tools. The supplied Compose file also runs PostgreSQL and Caddy. The published image was tested on `linux/amd64`.
+The [self-hosting stack](./compose.yml) runs Clipped and PostgreSQL. Clipped serves the web app and API on one HTTP port, `3000` by default. The [Docker Hub image](https://hub.docker.com/r/luciuzed/clipped/tags) includes FFmpeg and was tested on `linux/amd64`.
+
+### Deploy with Portainer
+
+1. Open **Stacks → Add stack**, name it `clipped`, and paste [`compose.yml`](./compose.yml) into the Web editor.
+2. Set `PUBLIC_URL` to your LAN address, for example `http://192.168.18.100:3000`. Generate three separate values with `openssl rand -hex 32` for `POSTGRES_ADMIN_PASSWORD`, `CLIPPED_DB_PASSWORD`, and `SESSION_SECRET`. Set `CLIPPED_PORT` if port `3000` is already in use, and use the same port in the LAN URL.
+3. Deploy the stack. Open the `app` container logs, follow the latest **First-run setup** link, and create the administrator. Keep the setup link private.
+
+### Publish with Cloudflare Tunnel
+
+1. In **Networking → Tunnels**, select your existing tunnel and choose **Routes → Add route → Published application**.
+2. Choose your public hostname, such as `clips.example.com`. For **Service URL**, use the server’s HTTP LAN address and port, such as `http://192.168.18.100:3000`. Cloudflare provides HTTPS for the public hostname. [Cloudflare Tunnel setup](https://developers.cloudflare.com/tunnel/get-started/#publish-an-application)
+3. Open `https://clips.example.com`. Set **Settings → Public URL** to that HTTPS origin, select **Check domain**, and save. Also set `PUBLIC_URL` to the HTTPS origin in your deployment settings. Clipped uses the saved URL for share links, and the LAN address still works. If you deploy with the public URL before adding the route, you can run first-time setup over LAN by replacing the address portion of the setup link and keeping its path and token.
+4. Test an **Anyone with the link** clip in a signed-out browser. If you want anonymous viewers, leave this hostname outside any Cloudflare Access login policy. Cloudflare’s public video delivery terms apply to playback through a published route. [Cloudflare video delivery policy](https://developers.cloudflare.com/fundamentals/reference/policies-compliances/delivering-videos-with-cloudflare/)
 
 <details open>
 <summary><strong>Pull and run Clipped</strong></summary>
 
-1. On a Linux host, install Docker Engine with Docker Compose v2.24.4 or later. Point a hostname such as `clips.example.com` at the host and open inbound TCP ports 80 and 443 for [Caddy's automatic HTTPS](https://caddyserver.com/docs/automatic-https).
+1. On a Linux host, install Docker Engine with Docker Compose v2.24.4 or later.
 
 2. Download [`compose.yml`](./compose.yml) and [`.env.production.example`](./.env.production.example) into the same folder. From that folder, create your production settings file.
 
@@ -35,7 +48,7 @@ The public [`luciuzed/clipped:latest` image](https://hub.docker.com/r/luciuzed/c
    cp .env.production.example .env.production
    ```
 
-3. Edit `.env.production`. Set `CLIPPED_DOMAIN` to your hostname without `https://` or a path. Run `openssl rand -hex 32` separately for each of `POSTGRES_ADMIN_PASSWORD`, `CLIPPED_DB_PASSWORD`, and `SESSION_SECRET`. Leave `CLIPPED_IMAGE=luciuzed/clipped:latest` or select a published tag from Docker Hub.
+3. Edit `.env.production` using the same settings as the Portainer instructions above.
 
 4. Pull the images, start the stack, and check the app logs.
 
@@ -45,7 +58,7 @@ The public [`luciuzed/clipped:latest` image](https://hub.docker.com/r/luciuzed/c
    docker compose --env-file .env.production logs app
    ```
 
-5. Open the newest **First-run setup** link from the logs and create the administrator. Keep the link private. Set **Public URL** to your HTTPS address, then use **Settings → Check domain** to verify it.
+5. Open the newest **First-run setup** link from the logs and create the administrator. Keep the link private.
 
 </details>
 
@@ -53,6 +66,8 @@ The public [`luciuzed/clipped:latest` image](https://hub.docker.com/r/luciuzed/c
 <summary><strong>Update, back up, or restore</strong></summary>
 
 **Update.** Wait for uploads and renders to finish and take a backup. Set `CLIPPED_IMAGE` to the release tag you want and rerun the pull and start commands. Clipped applies database migrations at startup. To stop without removing volumes, use `docker compose --env-file .env.production stop`.
+
+**Upgrade the older Caddy stack.** Keep the same stack name, secrets, and `postgres` and `media` volumes. Replace its Compose file, put your full LAN or public origin in `PUBLIC_URL`, and use an image built with support for this stack. In Portainer, enable **Prune services** when updating to remove the old Caddy container. With the CLI, add `--remove-orphans` to `up`. Update your Tunnel route’s Service URL to `http://<server-ip>:3000` or your chosen host port.
 
 **Back up.** Run from the install folder. Stop the app while copying PostgreSQL and the media volume so both backups describe the same clips. Keep `.env.production` in protected storage alongside the backup.
 
@@ -83,12 +98,13 @@ docker compose --env-file .env.production up -d --wait
 <details>
 <summary><strong>Use an existing proxy or build from source</strong></summary>
 
-**Existing proxy.** Run the Clipped image with a persistent volume at `/data` and set `DATABASE_URL`, `PUBLIC_URL`, `SESSION_SECRET`, and `TRUST_PROXY`. The PostgreSQL account must own the Clipped database. Terminate TLS at the proxy, preserve the host and forwarded protocol, and trust the proxy's specific source IP or CIDR. Allow streaming requests of at least 50 MiB for uploads and pass through HEAD and Range requests for public media. Keep the app and database ports private.
+**Existing PostgreSQL or proxy.** When running the image with your own database, set `DATABASE_URL`, `PUBLIC_URL`, and `SESSION_SECRET`, and mount persistent storage at `/data`. The PostgreSQL account must own the Clipped database. If you use a reverse proxy, preserve the public Host header, allow requests of at least 50 MiB for uploads, and pass through HEAD and Range requests for public media.
 
-**Build from source.** In a source checkout, set `CLIPPED_IMAGE=clipped:local` and use the [build override](./compose.build.yml).
+**Build from source.** In a source checkout, set `CLIPPED_IMAGE=clipped:local` in `.env.production` and run the following commands.
 
 ```sh
-docker compose --env-file .env.production -f compose.yml -f compose.build.yml up -d --build --wait
+docker build -t clipped:local .
+docker compose --env-file .env.production up -d --wait
 ```
 
 </details>
@@ -137,10 +153,10 @@ When the slash command is available, configure the bot's `CLIPPED_URL` with the 
 ### Infrastructure
 
 ![Docker](https://img.shields.io/badge/Docker-187DC5?style=for-the-badge&logo=docker&logoColor=white)
-![Caddy](https://img.shields.io/badge/Caddy-006A70?style=for-the-badge&logo=caddy&logoColor=white)
 
 ## Development and publishing
 
+- [`docker-compose.dev.yml`](./docker-compose.dev.yml) runs the development workspace. [`compose.yml`](./compose.yml) installs the packaged app. Compose overrides under `tests/` are used by the automated checks.
 - [Local development and tests](./run.md)
 - [Publish a Docker Hub image and GitHub release](./publish.md)
 

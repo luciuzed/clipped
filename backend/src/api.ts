@@ -6,7 +6,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import type { Viewer, Workspace } from '@clipped/shared/types'
 import { type createSessionAuth, sessionCookie as key, viewerColumns as columns } from './auth.js'
-import { httpsOrigin, origin, type Config } from './config.js'
+import { origin, type Config } from './config.js'
 import { registerGroups } from './groups.js'
 import { acceptsWriteOrigin } from './request-origin.js'
 import { sessions, settings, users } from './schema.js'
@@ -24,7 +24,6 @@ export async function api(
   { digest, currentUser }: ReturnType<typeof createSessionAuth>,
 ) {
   const fallbackHash = await hash(randomBytes(32))
-  const publicOrigin = env.production ? httpsOrigin : origin
   const secureCookie = (req: FastifyRequest) => req.headers.origin?.startsWith('https://') === true
   async function openSession(user: Viewer, req: FastifyRequest, reply: FastifyReply) {
     const token = randomBytes(32).toString('base64url')
@@ -39,8 +38,8 @@ export async function api(
     const source = req.headers.origin
     const header = req.headers['sec-fetch-site']
     const fetchSite = Array.isArray(header) ? header.join(',') : header
-    if ((!env.production || req.protocol === 'https') && source && acceptsWriteOrigin(source, req.protocol, req.host, fetchSite)) return
-    if (!env.production && source?.startsWith('https://') && req.protocol === 'http') {
+    if (source && acceptsWriteOrigin(source, req.protocol, req.host, fetchSite)) return
+    if (source?.startsWith('https://') && req.protocol === 'http') {
       const [state] = await db.select({ publicUrl: settings.publicUrl }).from(settings).where(eq(settings.id, 1))
       if (acceptsWriteOrigin(source, req.protocol, req.host, fetchSite, state.publicUrl)) return
     }
@@ -64,7 +63,7 @@ export async function api(
     return { needsSetup: !s.initialized, publicUrl: s.publicUrl, allowSignups: s.allowSignups, user: await currentUser(req) }
   })
   app.post('/setup', limit, async (req, reply) => {
-    const input = credentials.extend({ token: z.string().min(1).max(128), publicUrl: publicOrigin }).parse(req.body)
+    const input = credentials.extend({ token: z.string().min(1).max(128), publicUrl: origin }).parse(req.body)
     if (!timingSafeEqual(Buffer.from(digest(input.token)), Buffer.from(digest(setupToken)))) throw fail(403, 'Use the setup link from the server terminal.')
     const passwordHash = await hash(input.password)
     const user = await db.transaction(async tx => {
@@ -101,7 +100,7 @@ export async function api(
   })
   app.patch('/settings', async req => {
     if ((await currentUser(req))?.role !== 'admin') throw fail(403, 'Administrator access is required.')
-    const input = z.object({ publicUrl: publicOrigin, allowSignups: z.boolean() }).parse(req.body)
+    const input = z.object({ publicUrl: origin, allowSignups: z.boolean() }).parse(req.body)
     await db.update(settings).set(input).where(eq(settings.id, 1))
     return { saved: true }
   })

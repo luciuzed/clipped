@@ -2,22 +2,19 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { copyFileSync, existsSync, mkdtempSync, rmdirSync, unlinkSync } from 'node:fs'
-import { get } from 'node:https'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium, expect } from '@playwright/test'
+import { testBrowserHttps } from './https-flow.ts'
 
 const hex = (bytes = 32) => randomBytes(bytes).toString('hex')
 const id = hex(5)
-const origin = 'https://localhost:3304'
+const origin = 'http://127.0.0.1:3304'
 const env = {
   ...process.env,
-  CLIPPED_DOMAIN: 'localhost',
+  PUBLIC_URL: origin,
   CLIPPED_IMAGE: 'clipped:production-smoke',
-  CLIPPED_PROXY_IP: '172.31.249.2',
-  CLIPPED_PROXY_POOL: '172.31.249.8/29',
-  CLIPPED_PROXY_SUBNET: '172.31.249.0/28',
-  CLIPPED_DB_PASSWORD: hex(),
+  CLIPPED_DB_PASSWORD: hex() + ':/?#[]@%',
   POSTGRES_ADMIN_PASSWORD: hex(),
   SESSION_SECRET: hex(),
 }
@@ -43,25 +40,16 @@ try {
   compose('up', '--no-build', '-d', '--wait', '--wait-timeout', '120')
   assert.equal(app('id', '-u').toString().trim(), '1000')
   assert.equal(psql('-c', "select rolsuper from pg_roles where rolname = 'clipped'").toString().trim(), 'f')
-  assert.equal(compose('port', 'caddy', '443').toString().trim(), '127.0.0.1:3304')
-  await expect.poll(async () => {
-    try { return (await fetch('http://localhost:3303/', { redirect: 'manual', signal: AbortSignal.timeout(2000) })).status }
-    catch { return 0 }
-  }, { timeout: 20_000 }).toBe(308)
+  assert.equal(compose('port', 'app', '3000').toString().trim(), '127.0.0.1:3304')
 
   const token = compose('logs', '--no-color', 'app').toString().match(/setup\?token=([\w-]+)/)?.[1]
   assert.ok(token, 'The production app must print a first-run setup link.')
-  const ca = compose('exec', '-T', 'caddy', 'cat', '/data/caddy/pki/authorities/local/root.crt')
-  const tlsHealth = await new Promise((resolve, reject) => {
-    get(origin + '/api/health', { ca }, response => {
-      response.resume()
-      resolve(response.statusCode)
-    }).on('error', reject)
-  })
-  assert.equal(tlsHealth, 200)
+  const health = await fetch(origin + '/api/health')
+  assert.equal(health.status, 200)
+  assert.equal((await health.json()).database, 'connected')
 
   browser = await chromium.launch({ executablePath: process.env.PW_BROWSER || (existsSync(edge) ? edge : undefined) })
-  const context = await browser.newContext({ ignoreHTTPSErrors: true })
+  const context = await browser.newContext()
   const page = await context.newPage()
   const policyViolations = []
   page.on('console', message => {
@@ -71,14 +59,15 @@ try {
   })
   const response = await page.goto(origin + '/setup?token=' + token)
   assert.match(response.headers()['content-security-policy'], /script-src 'self'/)
-  assert.match(response.headers()['strict-transport-security'], /max-age=/)
   assert.equal(response.headers()['x-content-type-options'], 'nosniff')
   await page.getByLabel('Public URL').fill(origin)
-  await page.getByLabel('Username').fill('owner')
-  await page.getByLabel('Password').fill(hex())
+  const credentials = { username: 'owner', password: hex() }
+  await page.getByLabel('Username').fill(credentials.username)
+  await page.getByLabel('Password').fill(credentials.password)
   await page.getByRole('button', { name: 'Create workspace' }).click()
   await expect(page.getByRole('heading', { name: 'Your clip library' })).toBeVisible()
-  assert.equal((await context.cookies(origin)).find(cookie => cookie.name === 'clipped_session')?.secure, true)
+  assert.equal((await context.cookies(origin)).find(cookie => cookie.name === 'clipped_session')?.secure, false)
+  await testBrowserHttps(page, args, origin, credentials)
   await page.getByRole('button', { name: 'Use light mode' }).click()
   await page.reload()
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
@@ -94,7 +83,7 @@ try {
   const clips = await (await page.request.get(origin + '/api/videos')).json()
   const [clip] = clips.videos
   assert.equal(clip.status, 'ready')
-  const publicPage = await browser.newPage({ ignoreHTTPSErrors: true })
+  const publicPage = await browser.newPage()
   await publicPage.goto(origin + '/v/' + clip.slug)
   const player = publicPage.locator('video')
   await expect.poll(() => player.evaluate(video => video.readyState)).toBeGreaterThanOrEqual(1)
@@ -125,11 +114,11 @@ try {
   await page.getByRole('link', { name: 'Edit video production.mp4' }).click()
   await expect(page.getByRole('heading', { name: 'Edit video' })).toBeVisible()
   assert.deepEqual(policyViolations, [])
-  console.log('Production smoke passed (TLS, setup, upload, public playback, backup, restore, restart).')
+  console.log('Production smoke passed (LAN HTTP, HTTPS proxy sign-in, setup, upload, public playback, backup, restore, restart).')
 } catch (error) {
   console.error(error instanceof Error ? error.stack : error)
   if (started) {
-    const logs = compose('logs', '--tail', '20', 'app', 'caddy').toString()
+    const logs = compose('logs', '--tail', '20', 'app', 'db').toString()
     console.error(logs.replace(/(setup\?token=)[\w-]+/g, '$1[redacted]'))
   }
   process.exitCode = 1
