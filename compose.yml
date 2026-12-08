@@ -31,12 +31,19 @@ services:
       - /tmp:rw,nosuid,nodev,noexec
     environment:
       PUBLIC_URL: https://${CLIPPED_DOMAIN:?Set CLIPPED_DOMAIN in .env.production}
-      DATABASE_URL: postgres://clipped:${CLIPPED_DB_PASSWORD:?Set CLIPPED_DB_PASSWORD in .env.production}@db:5432/clipped
+      CLIPPED_DB_PASSWORD: ${CLIPPED_DB_PASSWORD:?Set CLIPPED_DB_PASSWORD in .env.production}
       SESSION_SECRET: ${SESSION_SECRET:?Set SESSION_SECRET in .env.production}
       TRUST_PROXY: ${CLIPPED_PROXY_IP:-172.31.248.2}
       MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-2048}
       MAX_DURATION_MIN: ${MAX_DURATION_MIN:-120}
       DISCORD_EMBED_MAX_MB: ${DISCORD_EMBED_MAX_MB:-80}
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        DATABASE_URL="$$(node -p "'postgres://clipped:' + encodeURIComponent(process.env.CLIPPED_DB_PASSWORD) + '@db:5432/clipped'")"
+        export DATABASE_URL
+        exec node backend/dist/index.js --built
     volumes:
       - media:/data
     networks: [proxy, database]

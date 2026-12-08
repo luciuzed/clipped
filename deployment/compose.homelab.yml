@@ -1,0 +1,110 @@
+name: clipped
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?Set POSTGRES_ADMIN_PASSWORD}
+      CLIPPED_DB_PASSWORD: ${CLIPPED_DB_PASSWORD:?Set CLIPPED_DB_PASSWORD}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    configs:
+      - source: init_db
+        target: /docker-entrypoint-initdb.d/init-db.sh
+    networks: [database]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "clipped"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  app:
+    image: ${CLIPPED_IMAGE:-luciuzed/clipped:latest}
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 20s
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec
+    environment:
+      PUBLIC_URL: ${CLIPPED_PUBLIC_URL:?Set CLIPPED_PUBLIC_URL to the browser HTTPS origin}
+      CLIPPED_DB_PASSWORD: ${CLIPPED_DB_PASSWORD:?Set CLIPPED_DB_PASSWORD}
+      SESSION_SECRET: ${SESSION_SECRET:?Set SESSION_SECRET}
+      TRUST_PROXY: ${CLIPPED_PROXY_IP:-172.31.248.2}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-2048}
+      MAX_DURATION_MIN: ${MAX_DURATION_MIN:-120}
+      DISCORD_EMBED_MAX_MB: ${DISCORD_EMBED_MAX_MB:-80}
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        DATABASE_URL="$$(node -p "'postgres://clipped:' + encodeURIComponent(process.env.CLIPPED_DB_PASSWORD) + '@db:5432/clipped'")"
+        export DATABASE_URL
+        exec node backend/dist/index.js --built
+    volumes:
+      - media:/data
+    networks: [proxy, database]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "${CLIPPED_LAN_IP:?Set CLIPPED_LAN_IP to Server 1's LAN IPv4}:${CLIPPED_HTTPS_PORT:-8443}:443"
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    configs:
+      - source: caddyfile
+        target: /etc/caddy/Caddyfile
+    networks:
+      ingress: {}
+      proxy:
+        ipv4_address: ${CLIPPED_PROXY_IP:-172.31.248.2}
+    depends_on:
+      app:
+        condition: service_healthy
+
+volumes:
+  postgres:
+  media:
+  caddy_data:
+  caddy_config:
+
+configs:
+  init_db:
+    content: |
+      #!/bin/sh
+      psql --username "$$POSTGRES_USER" --dbname postgres --set ON_ERROR_STOP=1 \
+        --set "app_password=$$CLIPPED_DB_PASSWORD" <<'SQL'
+      CREATE ROLE clipped LOGIN PASSWORD :'app_password';
+      CREATE DATABASE clipped OWNER clipped;
+      REVOKE ALL ON DATABASE clipped FROM PUBLIC;
+      SQL
+  caddyfile:
+    content: |
+      {
+        auto_https disable_redirects
+        default_sni ${CLIPPED_DOMAIN:?Set CLIPPED_DOMAIN to the hostname or IP without a port}
+        skip_install_trust
+      }
+      https://${CLIPPED_DOMAIN} {
+        tls internal
+        reverse_proxy app:3000
+      }
+
+networks:
+  ingress:
+  proxy:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${CLIPPED_PROXY_SUBNET:-172.31.248.0/28}
+          ip_range: ${CLIPPED_PROXY_POOL:-172.31.248.8/29}
+  database:
+    internal: true
