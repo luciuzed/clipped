@@ -28,6 +28,8 @@ const forms = {
 function SetupInstructions() {
   const [copyStatus, setCopyStatus] = useState('')
 
+  const CopyIcon = copyStatus === 'Copied' ? Check : Copy
+
   async function copyCommand() {
     try {
       await navigator.clipboard.writeText(setupCommand)
@@ -53,11 +55,7 @@ function SetupInstructions() {
       </pre>
       <div className="form-actions">
         <button className="button" onClick={copyCommand}>
-          {copyStatus === 'Copied' ? (
-            <Check size={16} aria-hidden="true" />
-          ) : (
-            <Copy size={16} aria-hidden="true" />
-          )}
+          <CopyIcon size={16} aria-hidden="true" />
           Copy command
         </button>
         <small role="status">{copyStatus}</small>

@@ -1,4 +1,3 @@
-import { ThemeSwitch } from './ThemeSwitch'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
@@ -10,24 +9,29 @@ import {
 } from '@tanstack/react-query'
 import { BrowserRouter, Link, Navigate, NavLink, Route, Routes, useMatch } from 'react-router-dom'
 import { Film, Folder, LogOut, Settings2 } from 'lucide-react'
-import type { Viewer } from '@clipped/shared/types'
+import type { Viewer, Workspace } from '@clipped/shared/types'
 import { Account } from './Account'
 import { Editor } from './Editor'
 import { GroupManager, Groups, PublicGroupPage } from './Groups'
 import { Landing } from './Landing'
 import { Library } from './Library'
 import { Settings } from './Settings'
+import { ThemeSwitch } from './ThemeSwitch'
 import { WatchPage } from './WatchPage'
 import { request, workspace } from './client'
 import './style.css'
 
 function Brand({ fullPage }: { fullPage: boolean }) {
   const wordmark = <img src="/wordmark.svg" alt="" width="85" height="30" />
-  return fullPage ? (
-    <a href="/" className="brand" aria-label="Clipped home">
-      {wordmark}
-    </a>
-  ) : (
+  if (fullPage) {
+    return (
+      <a href="/" className="brand" aria-label="Clipped home">
+        {wordmark}
+      </a>
+    )
+  }
+
+  return (
     <Link to="/" className="brand" aria-label="Clipped home">
       {wordmark}
     </Link>
@@ -57,6 +61,59 @@ function Sidebar({ role }: { role: Viewer['role'] }) {
   )
 }
 
+function WorkspaceRoutes({ state }: { state: Workspace }) {
+  const { user, needsSetup, allowSignups, publicUrl } = state
+  const home = <Navigate to="/" replace />
+  const signIn = <Navigate to={needsSetup ? '/setup' : '/login'} replace />
+
+  let setup = home
+  let login = home
+  let register = home
+  if (needsSetup) {
+    setup = <Account key="setup" mode="setup" state={state} />
+  } else if (!user) {
+    login = <Account key="login" mode="login" state={state} />
+    if (allowSignups) register = <Account key="register" mode="register" state={state} />
+  }
+
+  let library = signIn
+  let groups = signIn
+  let group = signIn
+  let editor = signIn
+  let settings = home
+  if (user) {
+    library = <Library key={user.id} viewerId={user.id} publicUrl={publicUrl} />
+    groups = <Groups key={user.id} viewerId={user.id} />
+    group = <GroupManager key={user.id} viewerId={user.id} publicUrl={publicUrl} />
+    editor = <Editor key={user.id} viewerId={user.id} />
+    if (user.role === 'admin') settings = <Settings state={state} />
+  }
+
+  return (
+    <Routes>
+      <Route path="/" element={library} />
+      <Route path="/groups" element={groups} />
+      <Route path="/groups/:id" element={group} />
+      <Route path="/videos/:id/edit" element={editor} />
+      <Route path="/settings" element={settings} />
+      <Route path="/setup" element={setup} />
+      <Route path="/login" element={login} />
+      <Route path="/register" element={register} />
+      <Route
+        path="*"
+        element={
+          <section className="panel account">
+            <title>Page not found | Clipped</title>
+            <meta name="description" content="This page could not be found in Clipped." />
+            <h1>Page not found</h1>
+            <Link to="/">Return to workspace</Link>
+          </section>
+        }
+      />
+    </Routes>
+  )
+}
+
 function App() {
   const watchSlug = useMatch('/v/:slug')?.params.slug
   const groupSlug = useMatch('/g/:slug')?.params.slug
@@ -78,10 +135,10 @@ function App() {
   })
   const state = query.data
   const user = state?.user
-  const entry = state?.needsSetup ? '/setup' : '/login'
+  const logoutError = logout.error && <p role="alert">{logout.error.message}</p>
 
   function workspaceContent() {
-    if (query.isError)
+    if (query.isError) {
       return (
         <section className="panel account">
           <title>Workspace unavailable | Clipped</title>
@@ -92,135 +149,67 @@ function App() {
           </button>
         </section>
       )
+    }
+
     if (!state)
       return (
         <p className="account" role="status">
           Opening workspace…
         </p>
       )
-    return (
-      <Routes>
-        <Route
-          path="/"
-          element={
-            user ? (
-              <Library key={user.id} viewerId={user.id} publicUrl={state.publicUrl} />
-            ) : (
-              <Navigate to={entry} replace />
-            )
-          }
-        />
-        <Route
-          path="/groups"
-          element={user ? <Groups key={user.id} viewerId={user.id} /> : <Navigate to={entry} replace />}
-        />
-        <Route
-          path="/groups/:id"
-          element={
-            user ? (
-              <GroupManager key={user.id} viewerId={user.id} publicUrl={state.publicUrl} />
-            ) : (
-              <Navigate to={entry} replace />
-            )
-          }
-        />
-        <Route
-          path="/videos/:id/edit"
-          element={user ? <Editor key={user.id} viewerId={user.id} /> : <Navigate to={entry} replace />}
-        />
-        <Route
-          path="/setup"
-          element={
-            state.needsSetup ? (
-              <Account key="setup" mode="setup" state={state} />
-            ) : (
-              <Navigate to="/" replace />
-            )
-          }
-        />
-        <Route
-          path="/login"
-          element={
-            user || state.needsSetup ? (
-              <Navigate to="/" replace />
-            ) : (
-              <Account key="login" mode="login" state={state} />
-            )
-          }
-        />
-        <Route
-          path="/register"
-          element={
-            user || state.needsSetup || !state.allowSignups ? (
-              <Navigate to="/" replace />
-            ) : (
-              <Account key="register" mode="register" state={state} />
-            )
-          }
-        />
-        <Route
-          path="/settings"
-          element={user?.role === 'admin' ? <Settings state={state} /> : <Navigate to="/" replace />}
-        />
-        <Route
-          path="*"
-          element={
-            <section className="panel account">
-              <title>Page not found | Clipped</title>
-              <meta name="description" content="This page could not be found in Clipped." />
-              <h1>Page not found</h1>
-              <Link to="/">Return to workspace</Link>
-            </section>
-          }
-        />
-      </Routes>
-    )
+    return <WorkspaceRoutes state={state} />
   }
 
   if (welcome || (home && state && !state.needsSetup && !user)) {
     return <Landing state={state} themeControl={<ThemeSwitch />} />
   }
 
+  const header = (
+    <header className="site-header">
+      <div className="bar">
+        <Brand fullPage={publicPage} />
+        <div className="account-controls">
+          {user && (
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="Sign out"
+              title="Sign out"
+              disabled={logout.isPending}
+              onClick={() => logout.mutate()}
+            >
+              <LogOut size={18} aria-hidden="true" />
+            </button>
+          )}
+          <ThemeSwitch />
+        </div>
+      </div>
+    </header>
+  )
+
+  if (publicPage) {
+    return (
+      <>
+        {header}
+        <main className="watch-page">
+          {logoutError}
+          {watchSlug && <WatchPage slug={watchSlug} viewerKey={user?.id ?? 'guest'} />}
+          {groupSlug && <PublicGroupPage slug={groupSlug} />}
+        </main>
+      </>
+    )
+  }
+
   return (
     <>
-      <header className="site-header">
-        <div className="bar">
-          <Brand fullPage={publicPage} />
-          <div className="account-controls">
-            {user && (
-              <button
-                type="button"
-                className="icon-button"
-                aria-label="Sign out"
-                title="Sign out"
-                disabled={logout.isPending}
-                onClick={() => logout.mutate()}
-              >
-                <LogOut size={18} aria-hidden="true" />
-              </button>
-            )}
-            <ThemeSwitch />
-          </div>
-        </div>
-      </header>
-      {publicPage ? (
-        <main className="watch-page">
-          {logout.error && <p role="alert">{logout.error.message}</p>}
-          {watchSlug ? (
-            <WatchPage slug={watchSlug} viewerKey={user?.id ?? 'guest'} />
-          ) : (
-            groupSlug && <PublicGroupPage slug={groupSlug} />
-          )}
+      {header}
+      <div className={user ? 'workspace-shell' : undefined}>
+        {user && <Sidebar role={user.role} />}
+        <main>
+          {logoutError}
+          {workspaceContent()}
         </main>
-      ) : (
-        <div className={user ? 'workspace-shell' : undefined}>
-          {user && <Sidebar role={user.role} />}
-          <main>
-            {logout.error && <p role="alert">{logout.error.message}</p>}
-            {workspaceContent()}
-          </main>
-        </div>
-      )}
+      </div>
     </>
   )
 }

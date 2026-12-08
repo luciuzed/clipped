@@ -88,10 +88,10 @@ export function Landing({ state, themeControl }: { state?: Workspace; themeContr
   let entry = { path: '/login', label: 'Sign in' }
   if (state?.user) entry = { path: '/', label: 'Open library' }
   else if (state?.needsSetup) entry = { path: '/setup', label: 'Set up workspace' }
-  const primary =
-    state?.allowSignups && !state.needsSetup && !state.user
-      ? { path: '/register', label: 'Create account' }
-      : entry
+  let primary = entry
+  if (state?.allowSignups && !state.needsSetup && !state.user) {
+    primary = { path: '/register', label: 'Create account' }
+  }
 
   return (
     <div className="landing">
