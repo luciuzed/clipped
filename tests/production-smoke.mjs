@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { existsSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdtempSync, rmdirSync, unlinkSync } from 'node:fs'
 import { get } from 'node:https'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { chromium, expect } from '@playwright/test'
 
 const hex = (bytes = 32) => randomBytes(bytes).toString('hex')
@@ -19,7 +21,10 @@ const env = {
   POSTGRES_ADMIN_PASSWORD: hex(),
   SESSION_SECRET: hex(),
 }
-const args = ['compose', '-p', 'clipped-prod-test-' + id, '-f', 'compose.yml', '-f', 'tests/compose.production.yml']
+const installDir = mkdtempSync(join(tmpdir(), 'clipped-install-'))
+const composeFile = join(installDir, 'compose.yml')
+const smokeOverride = join(installDir, 'smoke.yml')
+const args = ['compose', '-p', 'clipped-prod-test-' + id, '-f', composeFile, '-f', smokeOverride]
 const compose = (...cmd) => execFileSync('docker', [...args, ...cmd], {
   env, stdio: ['ignore', 'pipe', 'inherit'], timeout: 600_000,
 })
@@ -28,9 +33,14 @@ const db = (...cmd) => compose('exec', '-T', 'db', ...cmd)
 const psql = (...cmd) => db('psql', '-XAt', '-v', 'ON_ERROR_STOP=1', '-U', 'postgres', ...cmd)
 const edge = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'
 let browser
+let started = false
 
 try {
-  compose('up', '--build', '-d', '--wait', '--wait-timeout', '120')
+  copyFileSync('compose.yml', composeFile)
+  copyFileSync('tests/compose.production.yml', smokeOverride)
+  execFileSync('docker', ['build', '-t', env.CLIPPED_IMAGE, '.'], { env, stdio: 'inherit', timeout: 600_000 })
+  started = true
+  compose('up', '--no-build', '-d', '--wait', '--wait-timeout', '120')
   assert.equal(app('id', '-u').toString().trim(), '1000')
   assert.equal(psql('-c', "select rolsuper from pg_roles where rolname = 'clipped'").toString().trim(), 'f')
   assert.equal(compose('port', 'caddy', '443').toString().trim(), '127.0.0.1:3304')
@@ -118,10 +128,19 @@ try {
   console.log('Production smoke passed (TLS, setup, upload, public playback, backup, restore, restart).')
 } catch (error) {
   console.error(error instanceof Error ? error.stack : error)
-  const logs = compose('logs', '--tail', '20', 'app', 'caddy').toString()
-  console.error(logs.replace(/(setup\?token=)[\w-]+/g, '$1[redacted]'))
+  if (started) {
+    const logs = compose('logs', '--tail', '20', 'app', 'caddy').toString()
+    console.error(logs.replace(/(setup\?token=)[\w-]+/g, '$1[redacted]'))
+  }
   process.exitCode = 1
 } finally {
-  await browser?.close()
-  compose('down', '-v')
+  try {
+    await browser?.close()
+    if (started) compose('down', '-v')
+  } finally {
+    for (const file of [smokeOverride, composeFile]) {
+      if (existsSync(file)) unlinkSync(file)
+    }
+    rmdirSync(installDir)
+  }
 }

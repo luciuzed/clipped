@@ -37,6 +37,33 @@ async function expectWorkspaceLayout(page: Page, themeButtonName: string) {
   expect(headerBox.x + headerBox.width - (themeBox.x + themeBox.width)).toBeCloseTo(16, 0)
 }
 
+async function checkLanding(page: Page, screenshot: (name: string) => string) {
+  const guest = await page.context().browser()!.newContext({ viewport: { width: 1440, height: 900 } })
+  try {
+    const landing = await guest.newPage()
+    await landing.goto('/')
+    await expect(landing.getByRole('heading', { name: /Your clips\.\s*Your server\./ })).toBeVisible()
+    await expect(landing).toHaveTitle('Clipped | Your clips. Your server.')
+    await expect(landing.getByRole('figure', { name: /Clipped library preview/ })).toBeVisible()
+    await landing.screenshot({ path: screenshot('landing-desktop-dark.png'), fullPage: true })
+    await landing.setViewportSize({ width: 360, height: 800 })
+    expect(await landing.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    await landing.screenshot({ path: screenshot('landing-mobile-dark.png'), fullPage: true })
+    await landing.getByRole('link', { name: 'See how it works' }).click()
+    await expect(landing).toHaveURL(/#how-it-works$/)
+    await landing.getByRole('button', { name: 'Use light mode' }).click()
+    await landing.reload()
+    await expect(landing.locator('html')).toHaveAttribute('data-theme', 'light')
+    await landing.getByRole('main').getByRole('link', { name: 'Sign in' }).click()
+    await expect(landing.getByRole('heading', { name: 'Welcome back' })).toBeVisible()
+  } finally {
+    await guest.close()
+  }
+  await page.goto('/welcome')
+  await page.getByRole('main').getByRole('link', { name: 'Open library' }).click()
+  await expect(page.getByRole('heading', { name: 'Your clip library' })).toBeVisible()
+}
+
 test('workspace setup, permissions, video processing, sharing, groups and editing', async ({ page: initialPage, request, playwright }, info) => {
   test.setTimeout(240_000)
   let page = initialPage
@@ -77,6 +104,7 @@ test('workspace setup, permissions, video processing, sharing, groups and editin
   await expect(page.getByRole('heading', { name: 'Your clip library' })).toBeVisible()
   await expect(page).toHaveTitle('Your clip library | Clipped')
   await expect(page.getByRole('heading', { name: 'No clips yet' })).toBeVisible()
+  await checkLanding(page, name => info.outputPath(name))
   const tunnel = await playwright.request.newContext({ baseURL: origin })
   try {
     const externalOrigin = 'https://clipped-local.trycloudflare.com'
@@ -151,6 +179,7 @@ test('workspace setup, permissions, video processing, sharing, groups and editin
   await page.goto('/settings')
   await expect(page.getByLabel('Allow new sign-ups')).toBeChecked()
   await page.getByRole('button', { name:'Sign out' }).click()
+  await page.getByRole('banner').getByRole('link', { name: 'Sign in' }).click()
   await expect(page.getByRole('heading', { name:'Welcome back' })).toBeVisible()
   await page.getByLabel('Username').fill(creds.username)
   await page.getByLabel('Password').fill('incorrect password')
@@ -161,7 +190,7 @@ test('workspace setup, permissions, video processing, sharing, groups and editin
   await expect(page.getByRole('heading', { name: 'Your clip library' })).toBeVisible()
   const ownerClip = await testVideoLibrary(page, request, compose, origin, info)
   await page.getByRole('button', { name:'Sign out' }).click()
-  await page.getByRole('link', { name:'Create an account' }).click()
+  await page.getByRole('main').getByRole('link', { name:'Create account' }).click()
   await page.getByLabel('Username').fill('member')
   await page.getByLabel('Password').fill(creds.password)
   await page.getByRole('button', { name: 'Create account' }).click()

@@ -1,23 +1,23 @@
 # Deploy Clipped
 
-Use the production Compose stack on a Linux host with Docker Engine, Docker Compose v2, and a domain you control. The stack runs one Clipped instance, a PostgreSQL 17 database, and Caddy. Keep the database and media directory together when moving the instance. Only Caddy publishes ports.
+Use the production Compose stack on a Linux host with Docker Engine, Docker Compose v2.24.4 or later, and a domain you control. The stack runs one Clipped instance, a PostgreSQL 17 database, and Caddy. Keep the database and media directory together when moving the instance. Only Caddy publishes ports.
 
 ## Start a new instance
 
 1. Point your domain's DNS records at the server. Open TCP ports 80 and 443 so Caddy can issue and renew a certificate. UDP 443 is optional for HTTP/3. Caddy documents the certificate and DNS requirements in its [Automatic HTTPS guide](https://caddyserver.com/docs/automatic-https).
-2. From the project root, create a private production environment file. On a new host, run the following.
+2. Download `compose.yml` and `.env.production.example` from the same Clipped release into an install directory. In that directory, create a private production environment file.
 
    ```sh
    umask 077
    cp .env.production.example .env.production
    ```
 
-   Set `CLIPPED_DOMAIN` to the hostname without a scheme or path. Use `openssl rand -hex 32` three times to generate independent values for `POSTGRES_ADMIN_PASSWORD`, `CLIPPED_DB_PASSWORD`, and `SESSION_SECRET`. Keep those values private. Use a hex password for the database because Compose places it in a connection URI.
+   Set `CLIPPED_IMAGE` to the versioned Docker Hub image in the release notes. Set `CLIPPED_DOMAIN` to the hostname without a scheme or path. Use `openssl rand -hex 32` three times to generate independent values for `POSTGRES_ADMIN_PASSWORD`, `CLIPPED_DB_PASSWORD`, and `SESSION_SECRET`. Keep those values private. Use a hex password for the database because Compose places it in a connection URI.
 
-3. Build and start the services.
+3. Start the services. Compose pulls any missing images.
 
    ```sh
-   docker compose --env-file .env.production up -d --build --wait
+   docker compose --env-file .env.production up -d --wait
    docker compose --env-file .env.production logs app
    ```
 
@@ -27,9 +27,19 @@ Use the production Compose stack on a Linux host with Docker Engine, Docker Comp
 
 The app account in PostgreSQL owns the Clipped database and can run migrations. The database administrator is separate. Clipped runs as a non-root user with a read-only container filesystem. The named media volume is writable. Keep `caddy_data` to preserve TLS certificates and keys.
 
+## Build from source
+
+From a source checkout, use the same environment settings and set `CLIPPED_IMAGE=clipped:local`. Add the build override when you want to rebuild and start from that checkout.
+
+```sh
+docker compose --env-file .env.production -f compose.yml -f compose.build.yml up -d --build --wait
+```
+
+Once the image is built, the standard Compose commands below work with that local tag.
+
 ## Update or stop
 
-Wait for transfers and renders to finish, then back up the instance before updating. Build the new application with the same command used for startup. Migrations run automatically. If a rollback crosses a schema change, restore the database and media together from the pre-update backup.
+Wait for transfers and renders to finish, then back up the instance before updating. Read the new release notes and use its Compose file. Set `CLIPPED_IMAGE` to the new version and start the services with the install command. Migrations run automatically. If a rollback crosses a schema change, restore the database and media together from the pre-update backup.
 
 ```sh
 docker compose --env-file .env.production ps
@@ -39,11 +49,9 @@ docker compose --env-file .env.production stop
 
 Keep the named volumes during upgrades and stops. If you change the domain, update DNS and `CLIPPED_DOMAIN`, recreate the affected services, then update the saved **Public URL** in Settings. `CLIPPED_DOMAIN` seeds the Public URL on a fresh database. It does not overwrite an existing setting.
 
-To use an image from a registry, set `CLIPPED_IMAGE` to its tag or digest. Pull it with `docker compose --env-file .env.production pull app`, then start with `docker compose --env-file .env.production up -d --no-build --wait`. The supplied Dockerfile can also be built and tagged for your registry from the project root.
-
 ## Back up
 
-Run these commands from the project root on the Linux host. Schedule a short maintenance window so the database and files describe the same set of clips. Restrict access to the backup since it contains private media and account data.
+Run these commands from the install directory on the Linux host. Schedule a short maintenance window so the database and files describe the same set of clips. Restrict access to the backup since it contains private media and account data.
 
 ```sh
 umask 077
@@ -62,7 +70,7 @@ Check that both commands produce valid archives before deleting an older backup.
 Restore into empty database and media volumes. Use the same Clipped release that made the backup, then upgrade after checking it. These commands assume `.env.production` is ready and `$backup` points to the backup directory.
 
 ```sh
-docker compose --env-file .env.production build app
+docker compose --env-file .env.production pull app
 docker compose --env-file .env.production up -d --wait db
 docker compose --env-file .env.production exec -T db pg_restore -U postgres -d clipped \
   --no-owner --role=clipped --exit-on-error < "$backup/clipped.dump"
@@ -70,6 +78,8 @@ docker compose --env-file .env.production run --rm --no-deps -T --entrypoint tar
   -C /data -xzf - < "$backup/media.tar.gz"
 docker compose --env-file .env.production up -d --wait
 ```
+
+If restoring a locally built release, build that release with the build override instead of pulling its app image.
 
 For an existing development instance, stop writes and back up the development PostgreSQL database and media directory. The default development database uses the `clipped` role. Restore the dump and a tar archive of the contents of `data/` into the production stack. Once restored, update **Public URL** to the HTTPS address. Use a new production session secret and sign in again.
 

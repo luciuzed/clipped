@@ -87,7 +87,7 @@ export async function testBrowserHttps(
         await page.reload()
         await expect(page.getByRole('heading', { name: 'Your clip library' })).toBeVisible()
         await page.getByRole('button', { name: 'Sign out' }).click()
-        await expect(page.getByRole('heading', { name: 'Welcome back' })).toBeVisible()
+        await expect(page.getByRole('heading', { name: /Your clips\.\s*Your server\./ })).toBeVisible()
         expect((await context.cookies(tunnelUrl.origin)).some(cookie => cookie.name === 'clipped_session')).toBe(false)
       } finally {
         await context.close()

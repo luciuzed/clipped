@@ -1,11 +1,11 @@
 node_modules/
 dist/
 data/
-.env
-.env.production
+.env*
+!.env.example
+!.env.production.example
 backups/
 test-results/
 playwright-report/
 .checks/
 *.md
-!deploy.md

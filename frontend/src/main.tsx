@@ -7,6 +7,7 @@ import type { Viewer } from '@clipped/shared/types'
 import { Account } from './Account'
 import { Editor } from './Editor'
 import { GroupManager, Groups, PublicGroupPage } from './Groups'
+import { Landing } from './Landing'
 import { Library } from './Library'
 import { Settings } from './Settings'
 import { WatchPage } from './WatchPage'
@@ -54,6 +55,8 @@ function ThemeSwitch() {
 function App() {
   const watchSlug = useMatch('/v/:slug')?.params.slug
   const groupSlug = useMatch('/g/:slug')?.params.slug
+  const home = useMatch('/')
+  const welcome = useMatch('/welcome')
   const publicPage = Boolean(watchSlug || groupSlug)
   const query = useQuery(workspace)
   const queries = useQueryClient()
@@ -71,6 +74,10 @@ function App() {
   const state = query.data
   const user = state?.user
   const entry = state?.needsSetup ? '/setup' : '/login'
+
+  if (welcome || (home && state && !state.needsSetup && !user)) {
+    return <Landing state={state} themeControl={<ThemeSwitch/>}/>
+  }
 
   return <>
     <header className="site-header">

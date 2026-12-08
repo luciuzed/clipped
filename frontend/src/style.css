@@ -17,13 +17,14 @@
 @theme {
   --font-sans: DINish, system-ui, sans-serif;
   --color-primary: #386bed;
-  --color-primary-hover: #315fd7;
-  --color-page: #06071b;
-  --color-card: #090f29;
-  --color-border: #283453;
-  --color-control: #526084;
+  --color-primary-hover: #3d6df0;
+  --color-primary-disabled: #315fd7;
+  --color-page: #000;
+  --color-card: #121212;
+  --color-border: #383838;
+  --color-control: #666;
   --color-ink: #fff;
-  --color-muted: #a8b3cc;
+  --color-muted: #b3b3b3;
   --color-link: #8facff;
 }
 
@@ -32,11 +33,14 @@
   --danger: #ff9eaf;
   --header-icon: #fff;
   --topbar-height: 68px;
-  --surface-hover-shade: rgb(0 0 0 / 24%);
+  --focus-ring: #a3a3a3;
+  --drop-target-outline: var(--focus-ring);
+  --surface-hover-shade: rgb(255 255 255 / 12%);
 }
 
 :root[data-theme="light"] {
   color-scheme: light;
+  --color-primary-hover: #315fd7;
   --color-page: #f4f6fc;
   --color-card: #fff;
   --color-border: #ccd5e9;
@@ -46,6 +50,8 @@
   --color-link: #214cbb;
   --danger: #ac2345;
   --header-icon: #000;
+  --focus-ring: var(--color-link);
+  --drop-target-outline: var(--color-primary);
   --surface-hover-shade: rgb(0 0 0 / 8%);
 }
 
@@ -189,7 +195,7 @@ pre {
 
 button { cursor: pointer; }
 :disabled { cursor: wait; }
-:focus-visible { outline: 2px solid var(--color-link); outline-offset: 3px; }
+:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
 .form-actions { flex-wrap: wrap; gap: 12px; }
 .button {
   min-height: 44px;
@@ -204,7 +210,7 @@ button { cursor: pointer; }
   background: var(--color-primary);
 }
 .button:disabled {
-  background: var(--color-primary-hover);
+  background: var(--color-primary-disabled);
 }
 .icon-button {
   width: 44px;
@@ -215,7 +221,7 @@ button { cursor: pointer; }
   color: var(--header-icon);
 }
 @media (hover: hover) {
-  .button:enabled:hover,
+  .button:not(:disabled):hover,
   .workspace-nav a[aria-current="page"]:hover {
     background: var(--color-primary-hover);
   }
@@ -407,7 +413,7 @@ button { cursor: pointer; }
 
 .upload-drop > svg { margin-bottom: 6px; color: var(--color-link); }
 .upload-drop > .button { margin-top: 8px; }
-.upload-drop.is-dragging { border-color: var(--color-primary); outline: 1px solid var(--color-primary); }
+.upload-drop.is-dragging { border-color: var(--drop-target-outline); outline: 1px solid var(--drop-target-outline); }
 
 .upload-file {
   display: grid;
@@ -499,7 +505,7 @@ button { cursor: pointer; }
   object-fit: contain;
 }
 
-.watch-player:focus-within { outline: 2px solid var(--color-link); outline-offset: 3px; }
+.watch-player:focus-within { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
 .watch-details { display: grid; gap: 14px; min-width: 0; }
 .watch-details-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 12px 24px; }
 .watch-details-heading > .share-action:has(> input:not(.sr-only)) { max-width: 300px; }
