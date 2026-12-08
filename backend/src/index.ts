@@ -83,4 +83,4 @@ async function main() {
     throw error
   }
 }
-main().catch(error => { console.error('Startup failed. Check configuration and prerequisites in run.md or deploy.md.', error); process.exit(1) })
+main().catch(error => { console.error('Startup failed. Check configuration and prerequisites in README.md or run.md.', error); process.exit(1) })

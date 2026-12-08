@@ -103,7 +103,7 @@ try {
   assert.equal((await range.body()).length, 32)
   await publicPage.close()
 
-  // Stop writes while capturing the same database and media backup described in deploy.md.
+  // Stop writes so the database and media describe the same clips.
   compose('stop', 'app')
   const dump = db('pg_dump', '-U', 'postgres', '-d', 'clipped', '-Fc')
   const media = compose('run', '--rm', '--no-deps', '-T', '--entrypoint', 'tar', 'app', '-C', '/data', '-czf', '-', '.')
