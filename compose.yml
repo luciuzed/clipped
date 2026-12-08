@@ -20,6 +20,17 @@ services:
 
   app:
     image: ${CLIPPED_IMAGE:-luciuzed/clipped:latest}
+    # Older images need an explicit URL. Encode the password before putting it in the URL.
+    command:
+      - node
+      - --input-type=module
+      - -e
+      - |
+        process.env.DATABASE_URL ??= 'postgres://clipped:' +
+          encodeURIComponent(process.env.CLIPPED_DB_PASSWORD) + '@db:5432/clipped'
+        await import('./backend/dist/index.js')
+      - --
+      - --built
     restart: unless-stopped
     init: true
     stop_grace_period: 20s
