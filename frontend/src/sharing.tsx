@@ -6,6 +6,9 @@ export function CopyLinkButton({ href }: { href: string }) {
   const [result, setResult] = useState<{ href: string; status: 'copied' | 'manual' }>()
   const status = result?.href === href ? result.status : undefined
 
+  const copied = status === 'copied'
+  const Icon = copied ? Check : Link2
+
   async function copy(button: HTMLButtonElement) {
     if (navigator.clipboard) {
       try {
@@ -35,15 +38,7 @@ export function CopyLinkButton({ href }: { href: string }) {
   return (
     <div className="share-action">
       <button type="button" className="button" onClick={(event) => void copy(event.currentTarget)}>
-        {status === 'copied' ? (
-          <>
-            <Check size={16} aria-hidden="true" /> Copied
-          </>
-        ) : (
-          <>
-            <Link2 size={16} aria-hidden="true" /> Copy link
-          </>
-        )}
+        <Icon size={16} aria-hidden="true" /> {copied ? 'Copied' : 'Copy link'}
       </button>
       {status === 'manual' && (
         <p className="hint">The browser blocked clipboard access. Copy the selected link.</p>
@@ -58,7 +53,7 @@ export function CopyLinkButton({ href }: { href: string }) {
         onFocus={(event) => event.currentTarget.select()}
       />
       <span className="sr-only" role="status">
-        {status === 'copied' ? 'Link copied.' : ''}
+        {copied ? 'Link copied.' : ''}
       </span>
     </div>
   )

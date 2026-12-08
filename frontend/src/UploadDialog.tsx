@@ -1,3 +1,4 @@
+import type { DragEvent } from 'react'
 import { useEffect, useId, useRef, useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { FileVideo, Upload as UploadIcon } from 'lucide-react'
@@ -60,11 +61,14 @@ export function UploadDialog({
   const [groupId, setGroupId] = useState('')
 
   const clip = clips.find((item) => item.id === reservation?.id) ?? reservation
-  const status = clip?.status === 'uploading' && uploaded ? 'processing' : (clip?.status ?? 'uploading')
+  let status = clip?.status ?? 'uploading'
+  if (uploaded && status === 'uploading') status = 'processing'
+
   const dirty =
     details.title !== savedDetails.title ||
     details.description !== savedDetails.description ||
     details.access !== savedDetails.access
+
   let progress = clip?.progress ?? 0
   if (status === 'uploading') {
     const savedPercent = clip ? (clip.uploadedBytes / clip.sourceSize) * 100 : 0
@@ -168,21 +172,24 @@ export function UploadDialog({
     setTransferring(true)
     setSource(file)
     try {
-      const video =
-        clip ??
-        (await request<Clip>('videos', 'POST', {
+      let video = clip
+      if (!video) {
+        video = await request<Clip>('videos', 'POST', {
           filename: file.name,
           size: file.size,
           lastModified: file.lastModified,
           access: details.access,
           groupId: groupId || null,
-        }))
-      if (!clip) onClipChange(video)
+        })
+        onClipChange(video)
+      }
+
       if (!mounted.current) return
       if (!clip) {
+        const initialDetails = detailsFromClip(video)
         setReservation(video)
-        setDetails(detailsFromClip(video))
-        setSavedDetails(detailsFromClip(video))
+        setDetails(initialDetails)
+        setSavedDetails(initialDetails)
       }
       startTransfer(file, video, Boolean(clip))
     } catch (failure) {
@@ -214,10 +221,36 @@ export function UploadDialog({
   const filename = clip?.sourceFilename ?? source?.name
   const size = clip?.sourceSize ?? source?.size
   const canSelect = !transferring && (!clip || status === 'uploading') && !cancelPrompt
-  const shareUrl =
-    clip?.status === 'ready' && clip.access === 'link' && !dirty && !save.isPending
-      ? clipShareUrl(publicUrl, clip.slug, clip.version)
-      : null
+  const showCancelPrompt = cancelPrompt && status === 'uploading'
+  const uploadLimit = Math.floor(maxUploadBytes / megabyte).toLocaleString()
+  let shareUrl = null
+  if (clip?.status === 'ready' && clip.access === 'link' && !dirty && !save.isPending) {
+    shareUrl = clipShareUrl(publicUrl, clip.slug, clip.version)
+  }
+
+  function dragOver(event: DragEvent<HTMLDivElement>) {
+    if (!event.dataTransfer.types.includes('Files')) return
+    event.preventDefault()
+    event.dataTransfer.dropEffect = 'copy'
+    setDragging(true)
+  }
+
+  function dragLeave(event: DragEvent<HTMLDivElement>) {
+    const target = event.relatedTarget
+    if (target instanceof Node && event.currentTarget.contains(target)) return
+    setDragging(false)
+  }
+
+  function dropFiles(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault()
+    setDragging(false)
+    void choose(event.dataTransfer.files)
+  }
+
+  function keepUpload() {
+    if (transferring) setCancelPrompt(false)
+    else onClose()
+  }
 
   return (
     <ClipModal
@@ -238,32 +271,13 @@ export function UploadDialog({
       {canSelect && (!clip || !source) && (
         <div
           className={dragging ? 'upload-drop is-dragging' : 'upload-drop'}
-          onDragOver={(event) => {
-            if (!event.dataTransfer.types.includes('Files')) return
-            event.preventDefault()
-            event.dataTransfer.dropEffect = 'copy'
-            setDragging(true)
-          }}
-          onDragLeave={(event) => {
-            if (
-              !(event.relatedTarget instanceof Node) ||
-              !event.currentTarget.contains(event.relatedTarget)
-            )
-              setDragging(false)
-          }}
-          onDrop={(event) => {
-            event.preventDefault()
-            setDragging(false)
-            void choose(event.dataTransfer.files)
-          }}
+          onDragOver={dragOver}
+          onDragLeave={dragLeave}
+          onDrop={dropFiles}
         >
           <UploadIcon size={26} aria-hidden="true" />
           <p>{clip ? 'Select the original video to continue.' : 'Drag and drop a video here'}</p>
-          <p className="hint">
-            {clip
-              ? clip.sourceFilename
-              : `Up to ${Math.floor(maxUploadBytes / megabyte).toLocaleString()} MB`}
-          </p>
+          <p className="hint">{clip ? clip.sourceFilename : 'Up to ' + uploadLimit + ' MB'}</p>
           <label className="sr-only" htmlFor={fileInputId}>
             Video file
           </label>
@@ -300,18 +314,13 @@ export function UploadDialog({
       />
       {error && status === 'uploading' && <p role="alert">{error}</p>}
       {clip?.error && status === 'failed' && <p role="alert">{clip.error}</p>}
-      {clip && cancelPrompt && status === 'uploading' ? (
+      {clip && showCancelPrompt && (
         <div className="upload-cancel">
           <h3>Cancel this upload?</h3>
           <p className="hint">The file transfer and its saved progress will be removed.</p>
           {discard.error && <p role="alert">{discard.error.message}</p>}
           <div className="form-actions">
-            <button
-              className="button"
-              type="button"
-              disabled={discard.isPending}
-              onClick={() => (transferring ? setCancelPrompt(false) : onClose())}
-            >
+            <button className="button" type="button" disabled={discard.isPending} onClick={keepUpload}>
               {transferring ? 'Keep uploading' : 'Resume later'}
             </button>
             <button
@@ -324,43 +333,42 @@ export function UploadDialog({
             </button>
           </div>
         </div>
-      ) : (
-        clip && (
-          <form
-            onSubmit={(event) => {
-              event.preventDefault()
-              save.mutate({ id: clip.id, value: details })
-            }}
-          >
-            <fieldset disabled={save.isPending || discard.isPending}>
-              <ClipFields
-                details={details}
-                onChange={(value) => {
-                  save.reset()
-                  setDetails(value)
-                }}
-              />
-              {save.error && <p role="alert">{save.error.message}</p>}
-              <div className="form-actions">
-                {canSelect && source && (
-                  <button
-                    type="button"
-                    className="button"
-                    onClick={() => {
-                      void choose([source])
-                    }}
-                  >
-                    Resume upload
-                  </button>
-                )}
-                <button className="button" type="submit">
-                  {save.isPending ? 'Saving…' : 'Save details'}
+      )}
+      {clip && !showCancelPrompt && (
+        <form
+          onSubmit={(event) => {
+            event.preventDefault()
+            save.mutate({ id: clip.id, value: details })
+          }}
+        >
+          <fieldset disabled={save.isPending || discard.isPending}>
+            <ClipFields
+              details={details}
+              onChange={(value) => {
+                save.reset()
+                setDetails(value)
+              }}
+            />
+            {save.error && <p role="alert">{save.error.message}</p>}
+            <div className="form-actions">
+              {canSelect && source && (
+                <button
+                  type="button"
+                  className="button"
+                  onClick={() => {
+                    void choose([source])
+                  }}
+                >
+                  Resume upload
                 </button>
-                {save.isSuccess && <p role="status">Details saved.</p>}
-              </div>
-            </fieldset>
-          </form>
-        )
+              )}
+              <button className="button" type="submit">
+                {save.isPending ? 'Saving…' : 'Save details'}
+              </button>
+              {save.isSuccess && <p role="status">Details saved.</p>}
+            </div>
+          </fieldset>
+        </form>
       )}
       {shareUrl && (
         <div className="share-action">

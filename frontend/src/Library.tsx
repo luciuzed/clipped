@@ -1,4 +1,3 @@
-import { durationLabel } from './duration'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
@@ -7,6 +6,7 @@ import { clipShareUrl, needsPublicHttps } from '@clipped/shared/links'
 import type { Clip, GroupSummary } from '@clipped/shared/types'
 import { ClipFields, ClipModal, ClipProgress, GroupField } from './clip-controls'
 import { request } from './client'
+import { durationLabel } from './duration'
 import { CopyLinkButton } from './sharing'
 import { UploadDialog } from './UploadDialog'
 
@@ -54,17 +54,21 @@ function ClipCard({
   const canRetry = clip.status === 'failed'
   const canEditDetails = clip.status !== 'uploading'
   const canDelete = clip.status !== 'processing' && clip.editStatus !== 'rendering' && !uploadingHere
-  const shareUrl =
-    isReady && clip.access === 'link' ? clipShareUrl(publicUrl, clip.slug, clip.version) : null
+  let shareUrl = null
+  if (isReady && clip.access === 'link') {
+    shareUrl = clipShareUrl(publicUrl, clip.slug, clip.version)
+  }
+
+  let thumbnail = <Clapperboard size={32} aria-hidden="true" />
+  if (isReady) {
+    const src = '/api/videos/' + clip.id + '/thumbnail?v=' + clip.version
+    thumbnail = <img src={src} alt="" loading="lazy" />
+  }
 
   return (
     <article className="clip-card" aria-label={clip.title}>
       <div className="clip-thumbnail">
-        {isReady ? (
-          <img src={`/api/videos/${clip.id}/thumbnail?v=${clip.version}`} alt="" loading="lazy" />
-        ) : (
-          <Clapperboard size={32} aria-hidden="true" />
-        )}
+        {thumbnail}
         {isReady && clip.durationMs !== null && (
           <span className="clip-duration" aria-label={`Duration ${durationLabel(clip.durationMs)}`}>
             {durationLabel(clip.durationMs)}
