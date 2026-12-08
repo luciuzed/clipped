@@ -166,10 +166,12 @@ function videoFilter(video: Stream, { width, height }: Dimensions) {
     'smpte432',
   ])
   const matrices = new Set(['bt709', 'bt470bg', 'smpte170m', 'bt2020nc', 'bt2020c', 'ictcp'])
-  const inputPrimaries =
-    video.color_primaries && primaries.has(video.color_primaries) ? video.color_primaries : 'bt2020'
-  const inputMatrix =
-    video.color_space && matrices.has(video.color_space) ? video.color_space : 'bt2020nc'
+  let inputPrimaries = 'bt2020'
+  let inputMatrix = 'bt2020nc'
+  if (video.color_primaries && primaries.has(video.color_primaries))
+    inputPrimaries = video.color_primaries
+  if (video.color_space && matrices.has(video.color_space)) inputMatrix = video.color_space
+
   return (
     `${scale},zscale=pin=${inputPrimaries}:min=${inputMatrix}:t=linear:npl=100,format=gbrpf32le,` +
     'zscale=p=bt709,tonemap=tonemap=hable:desat=2,zscale=t=bt709:m=bt709:r=limited,format=yuv420p'
@@ -319,9 +321,10 @@ export async function finishVideo(
   await onProgress(95)
   const { size: sizeBytes } = await stat(converted)
   const needsDiscordCopy = sizeBytes > limits.discordBytes
-  const discordSize = needsDiscordCopy
-    ? await makeDiscordCopy(converted, discord, base, limits.discordBytes, signal)
-    : null
+  let discordSize = null
+  if (needsDiscordCopy) {
+    discordSize = await makeDiscordCopy(converted, discord, base, limits.discordBytes, signal)
+  }
   if (!discordSize) await rm(discord, { force: true })
   return {
     thumbPath,

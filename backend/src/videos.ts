@@ -332,8 +332,12 @@ export async function registerVideos(
     app.get('/videos/:id/' + route, async (req, reply) => {
       const { filter } = await owned(req)
       const [row] = await db.select().from(videos).where(filter)
-      const path = field === 'basePath' ? (row?.outputPath ?? row?.basePath) : row?.[field]
-      if (row?.status !== 'ready' || !path) throw fail(404, 'Media not found.')
+      if (row?.status !== 'ready') throw fail(404, 'Media not found.')
+
+      let path = row[field]
+      if (field === 'basePath' && row.outputPath) path = row.outputPath
+      if (!path) throw fail(404, 'Media not found.')
+
       return reply
         .type(type)
         .header('X-Content-Type-Options', 'nosniff')

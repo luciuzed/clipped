@@ -6,7 +6,12 @@ import type { Viewer, WatchClip } from '@clipped/shared/types'
 import { findPublicGroup, findPublicWatchGroup } from './groups.js'
 import { settings, users, videos } from './schema.js'
 
-const slugPattern = /^(?:[A-Za-z0-9_-]{12}|[A-Za-z0-9_-]{16})$/
+function isWatchSlug(slug: string) {
+  // Older watch links have 16 characters.
+  if (slug.length !== 12 && slug.length !== 16) return false
+  return /^[A-Za-z0-9_-]+$/.test(slug)
+}
+
 const notFound = { error: 'Video unavailable.' }
 const marker = '<!-- Watch metadata -->'
 const mediaFiles = [
@@ -145,9 +150,8 @@ export function watchMetadata(clip?: WatchRecord) {
 }
 
 function injectMetadata(shell: string, metadata: string) {
-  return shell.includes(marker)
-    ? shell.replace(marker, () => metadata)
-    : shell.replace('</head>', () => `${metadata}\n</head>`)
+  if (shell.includes(marker)) return shell.replace(marker, () => metadata)
+  return shell.replace('</head>', () => `${metadata}\n</head>`)
 }
 
 export async function registerWatch(
@@ -175,7 +179,7 @@ export async function registerWatch(
 
   async function visibleClip(req: SlugRequest) {
     const { slug } = req.params
-    if (!slugPattern.test(slug)) return
+    if (!isWatchSlug(slug)) return
     const match = await findBySlug(db, slug)
     if (!match) return
     if (match.access === 'link' || (await currentUser(req))?.id === match.ownerId) return match
@@ -194,10 +198,13 @@ export async function registerWatch(
     const clip = await visibleClip(req)
     if (!clip) return reply.code(404).send(notFound)
     const ready = clip.status === 'ready'
-    const group =
-      ready && clip.access === 'link' && clip.groupId
-        ? await findPublicWatchGroup(db, clip.groupId, clip.slug)
-        : undefined
+    let group: WatchClip['group']
+    let shareUrl = null
+    if (ready && clip.access === 'link') {
+      shareUrl = clipShareUrl(clip.publicUrl, clip.slug, clip.version)
+      if (clip.groupId) group = await findPublicWatchGroup(db, clip.groupId, clip.slug)
+    }
+
     const result: WatchClip = {
       slug: clip.slug,
       title: clip.title,
@@ -208,8 +215,7 @@ export async function registerWatch(
       durationMs: clip.durationMs,
       width: clip.width,
       height: clip.height,
-      shareUrl:
-        ready && clip.access === 'link' ? clipShareUrl(clip.publicUrl, clip.slug, clip.version) : null,
+      shareUrl,
       videoUrl: ready && clip.basePath ? mediaPath(clip, 'video.mp4') : null,
       thumbnailUrl: ready && clip.thumbPath ? mediaPath(clip, 'thumbnail.jpg') : null,
       ...(group && { group }),

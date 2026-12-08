@@ -260,17 +260,23 @@ async function publicGroup(
     .orderBy(...clipOrder)
   if (!records.length) return
   const { slug, name, uploader, publicUrl } = records[0]
+  const clips: GroupClip[] = []
+  for (const row of records) {
+    if (row.clip) clips.push(groupClip(row.clip, false))
+  }
+
   return {
     slug,
     name,
     uploader,
     publicUrl,
-    clips: records.flatMap((row) => (row.clip ? [groupClip(row.clip, false)] : [])),
+    clips,
   }
 }
 
 export function findPublicGroup(db: GroupReader, slug: string) {
-  return /^[A-Za-z0-9_-]{12}$/.test(slug) ? publicGroup(db, { slug }) : undefined
+  if (!/^[A-Za-z0-9_-]{12}$/.test(slug)) return
+  return publicGroup(db, { slug })
 }
 
 export async function findPublicWatchGroup(db: GroupReader, groupId: string, videoSlug: string) {

@@ -205,62 +205,39 @@ async function assemble(
       `[1:a:0]${stereo},volume=${audio.volume},adelay=${audio.startMs}:all=1,apad,atrim=duration=${seconds(duration)}[addedSound]`,
     )
   }
+  let stream = '[addedSound]'
+  if (keepOriginalAudio) stream = '[clipSound]'
   if (filters.length === 2) {
     filters.push(
       '[clipSound][addedSound]amix=inputs=2:duration=first:normalize=0,alimiter=level=false:latency=true[mix]',
     )
+    stream = '[mix]'
   }
-  let stream = '[addedSound]'
-  if (filters.length > 2) stream = '[mix]'
-  else if (keepOriginalAudio) stream = '[clipSound]'
-  await run(
-    'ffmpeg',
-    [
-      ...ffmpegOptions,
-      '-filter_complex_threads',
-      '2',
-      '-protocol_whitelist',
-      'file',
-      '-format_whitelist',
-      'concat,matroska',
-      '-f',
-      'concat',
-      '-safe',
-      '1',
-      '-i',
-      manifest,
-      ...(audioFile ? [...audioInputOptions, '-threads', '2', '-i', audioFile] : []),
-      '-map',
-      '0:v:0',
-      '-c:v',
-      'copy',
-      '-map_metadata',
-      '-1',
-      '-map_chapters',
-      '-1',
-      ...(filters.length > 0
-        ? [
-            '-filter_complex',
-            filters.join(';'),
-            '-map',
-            stream,
-            '-c:a',
-            'aac',
-            '-ac',
-            '2',
-            '-b:a',
-            '128k',
-          ]
-        : []),
-      '-t',
-      seconds(duration),
-      '-movflags',
-      '+faststart',
-      target,
-    ],
-    signal,
-    timeout,
-  )
+
+  const args = [
+    ...ffmpegOptions,
+    '-filter_complex_threads',
+    '2',
+    '-protocol_whitelist',
+    'file',
+    '-format_whitelist',
+    'concat,matroska',
+    '-f',
+    'concat',
+    '-safe',
+    '1',
+    '-i',
+    manifest,
+  ]
+  if (audioFile) args.push(...audioInputOptions, '-threads', '2', '-i', audioFile)
+
+  args.push('-map', '0:v:0', '-c:v', 'copy', '-map_metadata', '-1', '-map_chapters', '-1')
+  if (filters.length > 0) {
+    args.push('-filter_complex', filters.join(';'), '-map', stream)
+    args.push('-c:a', 'aac', '-ac', '2', '-b:a', '128k')
+  }
+  args.push('-t', seconds(duration), '-movflags', '+faststart', target)
+  await run('ffmpeg', args, signal, timeout)
 }
 
 export async function renderVideoEdit(
