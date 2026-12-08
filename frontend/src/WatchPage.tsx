@@ -47,6 +47,22 @@ function WatchPlayer({ clip }: { clip: WatchClip }) {
   )
 }
 
+function WatchMedia({ clip }: { clip: WatchClip }) {
+  if (clip.status === 'ready' && clip.videoUrl) {
+    return <WatchPlayer key={clip.videoUrl} clip={clip} />
+  }
+
+  const unavailable = clip.status === 'failed' || clip.status === 'ready'
+  return (
+    <div className="panel watch-message">
+      <Clapperboard size={30} aria-hidden="true" />
+      <p role="status">
+        {unavailable ? 'This video is unavailable.' : 'This video is still processing.'}
+      </p>
+    </div>
+  )
+}
+
 export function WatchPage({ slug, viewerKey }: { slug: string; viewerKey: string }) {
   const query = useQuery({
     queryKey: ['watch', slug, viewerKey],
@@ -92,18 +108,7 @@ export function WatchPage({ slug, viewerKey }: { slug: string; viewerKey: string
 
   const content = (
     <article className="watch-clip">
-      {clip.status === 'ready' && clip.videoUrl ? (
-        <WatchPlayer key={clip.videoUrl} clip={clip} />
-      ) : (
-        <div className="panel watch-message">
-          <Clapperboard size={30} aria-hidden="true" />
-          <p role="status">
-            {clip.status === 'failed' || clip.status === 'ready'
-              ? 'This video is unavailable.'
-              : 'This video is still processing.'}
-          </p>
-        </div>
-      )}
+      <WatchMedia clip={clip} />
       <div className="watch-details">
         <div className="watch-details-heading">
           <div>
@@ -120,12 +125,12 @@ export function WatchPage({ slug, viewerKey }: { slug: string; viewerKey: string
       </div>
     </article>
   )
-  return clip.group ? (
+
+  if (!clip.group) return content
+  return (
     <div className="watch-group-layout">
       {content}
       <GroupRecommendations group={clip.group} currentSlug={clip.slug} />
     </div>
-  ) : (
-    content
   )
 }

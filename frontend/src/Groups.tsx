@@ -1,4 +1,3 @@
-import { durationLabel } from './duration'
 import { useId, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -17,6 +16,7 @@ import {
 } from 'lucide-react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import type { Clip, GroupClip, GroupDetail, GroupSummary, PublicGroup } from '@clipped/shared/types'
+import { durationLabel } from './duration'
 import { ClipModal } from './clip-controls'
 import { RequestError, request } from './client'
 import { CopyLinkButton } from './sharing'
@@ -64,17 +64,11 @@ function GroupFields({ fields, onChange }: { fields: Fields; onChange: (fields: 
 }
 
 function GroupStatus({ group }: { group: GroupSummary }) {
+  const isPublic = group.access === 'public'
+  const AccessIcon = isPublic ? Globe : LockKeyhole
   return (
     <span className="hint group-status">
-      {group.access === 'public' ? (
-        <>
-          <Globe size={14} aria-hidden="true" /> Public
-        </>
-      ) : (
-        <>
-          <LockKeyhole size={14} aria-hidden="true" /> Private
-        </>
-      )}
+      <AccessIcon size={14} aria-hidden="true" /> {isPublic ? 'Public' : 'Private'}
       <span aria-hidden="true">·</span> {group.clipCount} {group.clipCount === 1 ? 'video' : 'videos'}
     </span>
   )
@@ -286,14 +280,28 @@ function DeleteGroup({
 }
 
 function GroupThumbnail({ clip }: { clip: GroupClip }) {
+  let image = <Clapperboard size={20} aria-hidden="true" />
+  if (clip.thumbnailUrl) {
+    image = <img src={clip.thumbnailUrl} width="112" height="63" loading="lazy" alt="" />
+  }
+  return <span className="group-thumbnail">{image}</span>
+}
+
+function GroupVideoInfo({ clip }: { clip: GroupClip }) {
+  let title = <strong>{clip.title}</strong>
+  if (clip.watchUrl) title = <a href={clip.watchUrl}>{clip.title}</a>
+
   return (
-    <span className="group-thumbnail">
-      {clip.thumbnailUrl ? (
-        <img src={clip.thumbnailUrl} width="112" height="63" loading="lazy" alt="" />
-      ) : (
-        <Clapperboard size={20} aria-hidden="true" />
-      )}
-    </span>
+    <div className="group-video-info">
+      <GroupThumbnail clip={clip} />
+      <div>
+        {title}
+        <p className="hint">
+          {clip.access === 'private' ? 'Private' : 'Anyone with the link'}
+          {clip.status !== 'ready' && ' · ' + clip.status}
+        </p>
+      </div>
+    </div>
   )
 }
 
@@ -331,6 +339,7 @@ function GroupVideos({
     },
   })
   const pending = position.isPending || membership.isPending
+
   function move(index: number, direction: -1 | 1) {
     const order = group.clips.map((clip) => clip.id)
     const destination = index + direction
@@ -340,6 +349,71 @@ function GroupVideos({
     membership.reset()
     position.mutate(order)
   }
+
+  function addVideo(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!selected) return
+    position.reset()
+    membership.mutate({ id: selected, add: true })
+  }
+
+  function videoPicker() {
+    if (group.clipCount >= 30) {
+      return <p className="hint">This group is full. Remove a video to make room.</p>
+    }
+    if (library.isPending)
+      return (
+        <p role="status" className="hint">
+          Loading your library…
+        </p>
+      )
+
+    return (
+      <>
+        {library.error && (
+          <div className="form-actions">
+            <p role="alert">{library.error.message}</p>
+            <button className="button" type="button" onClick={() => void library.refetch()}>
+              Reload library
+            </button>
+          </div>
+        )}
+        {library.data && candidates.length === 0 && (
+          <p className="hint">
+            There are no other videos to add. <Link to="/">Go to your library</Link>
+          </p>
+        )}
+        {candidates.length > 0 && (
+          <form className="group-add-form" onSubmit={addVideo}>
+            <div className="field">
+              <label htmlFor={addId}>Video to add</label>
+              <select
+                id={addId}
+                required
+                value={selected}
+                disabled={pending}
+                onChange={(event) => {
+                  membership.reset()
+                  setSelected(event.target.value)
+                }}
+              >
+                <option value="">Select from your library</option>
+                {candidates.map((clip) => (
+                  <option key={clip.id} value={clip.id}>
+                    {clip.title}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <button className="button" type="submit" disabled={pending || !selected}>
+              Add video
+            </button>
+          </form>
+        )}
+      </>
+    )
+  }
+
   let savedMessage = 'Video removed.'
   if (position.isSuccess) savedMessage = 'Video order saved.'
   else if (membership.variables?.add) savedMessage = 'Video added.'
@@ -352,24 +426,12 @@ function GroupVideos({
         </h2>
         <p className="hint">{group.clipCount} of 30</p>
       </header>
-      {group.clips.length > 0 ? (
+      {group.clips.length === 0 && <p className="hint">This group has no videos yet.</p>}
+      {group.clips.length > 0 && (
         <ol className="group-video-list">
           {group.clips.map((clip, index) => (
             <li className="group-video-row" key={clip.id}>
-              <div className="group-video-info">
-                <GroupThumbnail clip={clip} />
-                <div>
-                  {clip.watchUrl ? (
-                    <a href={clip.watchUrl}>{clip.title}</a>
-                  ) : (
-                    <strong>{clip.title}</strong>
-                  )}
-                  <p className="hint">
-                    {clip.access === 'private' ? 'Private' : 'Anyone with the link'}
-                    {clip.status !== 'ready' && ` · ${clip.status}`}
-                  </p>
-                </div>
-              </div>
+              <GroupVideoInfo clip={clip} />
               <div className="group-row-actions">
                 <button
                   type="button"
@@ -408,68 +470,8 @@ function GroupVideos({
             </li>
           ))}
         </ol>
-      ) : (
-        <p className="hint">This group has no videos yet.</p>
       )}
-      {group.clipCount >= 30 ? (
-        <p className="hint">This group is full. Remove a video to make room.</p>
-      ) : (
-        <>
-          {library.isPending && (
-            <p role="status" className="hint">
-              Loading your library…
-            </p>
-          )}
-          {library.error && (
-            <div className="form-actions">
-              <p role="alert">{library.error.message}</p>
-              <button className="button" type="button" onClick={() => void library.refetch()}>
-                Reload library
-              </button>
-            </div>
-          )}
-          {library.data &&
-            (candidates.length > 0 ? (
-              <form
-                className="group-add-form"
-                onSubmit={(event) => {
-                  event.preventDefault()
-                  if (!selected) return
-                  position.reset()
-                  membership.mutate({ id: selected, add: true })
-                }}
-              >
-                <div className="field">
-                  <label htmlFor={addId}>Video to add</label>
-                  <select
-                    id={addId}
-                    required
-                    value={selected}
-                    disabled={pending}
-                    onChange={(event) => {
-                      membership.reset()
-                      setSelected(event.target.value)
-                    }}
-                  >
-                    <option value="">Select from your library</option>
-                    {candidates.map((clip) => (
-                      <option key={clip.id} value={clip.id}>
-                        {clip.title}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <button className="button" type="submit" disabled={pending || !selected}>
-                  Add video
-                </button>
-              </form>
-            ) : (
-              <p className="hint">
-                There are no other videos to add. <Link to="/">Go to your library</Link>
-              </p>
-            ))}
-        </>
-      )}
+      {videoPicker()}
       {(position.error || membership.error) && (
         <p role="alert">{(position.error ?? membership.error)?.message}</p>
       )}
@@ -562,30 +564,29 @@ function GroupManagerPage({
 function GroupWatchList({ clips, currentSlug }: { clips: GroupClip[]; currentSlug?: string }) {
   return (
     <ol className="group-watch-list">
-      {clips.map(
-        (clip) =>
-          clip.watchUrl && (
-            <li key={clip.id}>
-              <a
-                href={clip.watchUrl}
-                className="group-watch-link"
-                aria-current={clip.slug === currentSlug ? 'page' : undefined}
-              >
-                <GroupThumbnail clip={clip} />
-                <span>
-                  <strong>{clip.title}</strong>
-                  {clip.slug === currentSlug ? (
-                    <span className="hint">Now watching</span>
-                  ) : (
-                    clip.durationMs !== null && (
-                      <span className="hint">{durationLabel(clip.durationMs)}</span>
-                    )
-                  )}
-                </span>
-              </a>
-            </li>
-          ),
-      )}
+      {clips.map((clip) => {
+        if (!clip.watchUrl) return null
+        const playing = clip.slug === currentSlug
+        let hint = ''
+        if (playing) hint = 'Now watching'
+        else if (clip.durationMs !== null) hint = durationLabel(clip.durationMs)
+
+        return (
+          <li key={clip.id}>
+            <a
+              href={clip.watchUrl}
+              className="group-watch-link"
+              aria-current={playing ? 'page' : undefined}
+            >
+              <GroupThumbnail clip={clip} />
+              <span>
+                <strong>{clip.title}</strong>
+                {hint && <span className="hint">{hint}</span>}
+              </span>
+            </a>
+          </li>
+        )
+      })}
     </ol>
   )
 }
@@ -645,9 +646,8 @@ export function PublicGroupPage({ slug }: { slug: string }) {
         <h1>{group.name}</h1>
         <p className="hint watch-byline">By {group.uploader}</p>
       </header>
-      {group.clips.length ? (
-        <GroupWatchList clips={group.clips} />
-      ) : (
+      {group.clips.length > 0 && <GroupWatchList clips={group.clips} />}
+      {group.clips.length === 0 && (
         <div className="library-empty">
           <Folder className="library-icon" size={28} aria-hidden="true" />
           <h2>No videos to watch</h2>
