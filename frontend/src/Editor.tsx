@@ -36,34 +36,37 @@ const editorKey = (viewerId: string, id: string) => ['clip-editor', viewerId, id
 const endpoint = (id: string) => 'videos/' + encodeURIComponent(id) + '/editor'
 
 function sameEdit(first: VideoEdit, second: VideoEdit) {
-  const a = first.crop
-  const b = second.crop
-  const audioA = first.audio
-  const audioB = second.audio
-  const sameCrop =
-    a === b || (a && b && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height)
-  const sameAudio =
-    audioA === audioB ||
-    (audioA &&
-      audioB &&
-      audioA.assetId === audioB.assetId &&
-      audioA.startMs === audioB.startMs &&
-      audioA.volume === audioB.volume &&
-      audioA.replace === audioB.replace)
-  return (
-    sameCrop &&
-    sameAudio &&
-    first.muteOriginal === second.muteOriginal &&
-    first.segments.length === second.segments.length &&
-    first.segments.every((segment, index) => {
-      const other = second.segments[index]
-      return (
-        segment.startMs === other.startMs &&
-        segment.endMs === other.endMs &&
-        segment.muted === other.muted
-      )
-    })
-  )
+  if (first.muteOriginal !== second.muteOriginal) return false
+  if (first.segments.length !== second.segments.length) return false
+
+  const crop = first.crop
+  const otherCrop = second.crop
+  if (crop && otherCrop) {
+    if (crop.x !== otherCrop.x || crop.y !== otherCrop.y) return false
+    if (crop.width !== otherCrop.width || crop.height !== otherCrop.height) return false
+  } else if (crop !== otherCrop) {
+    return false
+  }
+
+  const audio = first.audio
+  const otherAudio = second.audio
+  if (audio && otherAudio) {
+    if (audio.assetId !== otherAudio.assetId || audio.startMs !== otherAudio.startMs) return false
+    if (audio.volume !== otherAudio.volume || audio.replace !== otherAudio.replace) return false
+  } else if (audio !== otherAudio) {
+    return false
+  }
+
+  return first.segments.every((segment, index) => {
+    const other = second.segments[index]
+    return (
+      segment.startMs === other.startMs && segment.endMs === other.endMs && segment.muted === other.muted
+    )
+  })
+}
+
+function newTrack(assetId: string) {
+  return { assetId, startMs: 0, volume: 1, replace: false }
 }
 
 async function uploadAudio(id: string, file: File): Promise<AudioAsset> {
@@ -153,14 +156,10 @@ function TrackControls({
             <select
               id={selectId}
               value={audio?.assetId ?? ''}
-              onChange={(event) =>
-                onChange({
-                  ...edit,
-                  audio: event.target.value
-                    ? { assetId: event.target.value, startMs: 0, volume: 1, replace: false }
-                    : null,
-                })
-              }
+              onChange={(event) => {
+                const assetId = event.target.value
+                onChange({ ...edit, audio: assetId ? newTrack(assetId) : null })
+              }}
             >
               <option value="">No added audio</option>
               {clip.audioAssets.map((asset) => (
@@ -341,11 +340,12 @@ function EditorWorkspace({ clip, viewerId }: { clip: EditorClip; viewerId: strin
     if (next.audio && next.audio.startMs >= duration) {
       next = { ...next, audio: { ...next.audio, startMs: duration - 1 } }
     }
-    setHistory((previous) => ({
-      previous: record ? [...(previous?.previous ?? []).slice(-99), edit] : (previous?.previous ?? []),
-      current: next,
-      next: [],
-    }))
+
+    setHistory((history) => {
+      let previous = history?.previous ?? []
+      if (record) previous = [...previous.slice(-99), edit]
+      return { previous, current: next, next: [] }
+    })
     setAnnouncement('')
   }
 
@@ -430,15 +430,12 @@ function EditorWorkspace({ clip, viewerId }: { clip: EditorClip; viewerId: strin
   }
 
   function addAudio(asset: AudioAsset) {
-    queries.setQueryData<EditorClip>(queryKey, (current) =>
-      current
-        ? {
-            ...current,
-            audioAssets: [...current.audioAssets.filter((item) => item.id !== asset.id), asset],
-          }
-        : current,
-    )
-    commit({ ...edit, audio: { assetId: asset.id, startMs: 0, volume: 1, replace: false } })
+    queries.setQueryData<EditorClip>(queryKey, (current) => {
+      if (!current) return current
+      const otherAssets = current.audioAssets.filter((item) => item.id !== asset.id)
+      return { ...current, audioAssets: [...otherAssets, asset] }
+    })
+    commit({ ...edit, audio: newTrack(asset.id) })
     setAnnouncement('Audio file added.')
   }
 

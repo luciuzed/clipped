@@ -53,3 +53,19 @@ export function presetCrop(ratio: number, sourceRatio: number): Crop {
   const height = Math.min(1, sourceRatio / ratio)
   return { x: (1 - width) / 2, y: (1 - height) / 2, width, height }
 }
+
+export function moveCrop(crop: Crop, moveX: number, moveY: number): Crop {
+  return {
+    ...crop,
+    x: clamp(crop.x + moveX, 0, 1 - crop.width),
+    y: clamp(crop.y + moveY, 0, 1 - crop.height),
+  }
+}
+
+export function resizeCrop(crop: Crop, moveX: number, moveY: number): Crop {
+  return {
+    ...crop,
+    width: clamp(crop.width + moveX, 0.02, 1 - crop.x),
+    height: clamp(crop.height + moveY, 0.02, 1 - crop.y),
+  }
+}

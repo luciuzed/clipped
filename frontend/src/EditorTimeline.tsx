@@ -93,6 +93,9 @@ export function EditorTimeline({
           <div className="editor-segment-strip">
             {segments.map((segment, index) => {
               const frame = frameAt(samples, (segment.startMs + segment.endMs) / 2)
+              let thumbnail = <Clapperboard size={18} aria-hidden="true" />
+              if (frame) thumbnail = <img src={frame.src} width="120" height="68" alt="" />
+
               return (
                 <button
                   type="button"
@@ -105,11 +108,7 @@ export function EditorTimeline({
                   title={`Segment ${index + 1}, ${editTime(segment.startMs)} to ${editTime(segment.endMs)}`}
                   onClick={() => onSelect(index)}
                 >
-                  {frame ? (
-                    <img src={frame.src} width="120" height="68" alt="" />
-                  ) : (
-                    <Clapperboard size={18} aria-hidden="true" />
-                  )}
+                  {thumbnail}
                   <span>{index + 1}</span>
                 </button>
               )

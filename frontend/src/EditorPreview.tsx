@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useImperativeHandle, useRef, useState } from
 import type { CSSProperties, KeyboardEvent, PointerEvent, Ref } from 'react'
 import { Pause, Play } from 'lucide-react'
 import type { EditorClip, VideoEdit } from '@clipped/shared/types'
-import { clamp, editTime, outputLength, pointAt } from './edit-model'
+import { clamp, editTime, outputLength, pointAt, moveCrop, resizeCrop } from './edit-model'
 import type { Crop } from './edit-model'
 
 export type PreviewControls = { seek: (ms: number) => void; pause: () => void }
@@ -40,6 +40,7 @@ function CropOverlay({
     height: number
   }>(null)
   const viewport = useRef<HTMLDivElement>(null)
+
   function start(event: PointerEvent<HTMLButtonElement>, resizing: boolean) {
     const bounds = viewport.current?.getBoundingClientRect()
     if (!bounds || event.button !== 0) return
@@ -54,51 +55,45 @@ function CropOverlay({
       height: bounds.height,
     }
   }
+
   function update(event: PointerEvent<HTMLButtonElement>) {
     const move = drag.current
     if (!move) return
     const { original, width, height } = move
     const dx = (event.clientX - move.x) / width
     const dy = (event.clientY - move.y) / height
-    move.next = move.resizing
-      ? {
-          ...original,
-          width: clamp(original.width + dx, 0.02, 1 - original.x),
-          height: clamp(original.height + dy, 0.02, 1 - original.y),
-        }
-      : {
-          ...original,
-          x: clamp(original.x + dx, 0, 1 - original.width),
-          y: clamp(original.y + dy, 0, 1 - original.height),
-        }
+
+    if (move.resizing) {
+      move.next = resizeCrop(original, dx, dy)
+    } else {
+      move.next = moveCrop(original, dx, dy)
+    }
     setDraft(move.next)
   }
+
   function finish(commit: boolean) {
     const move = drag.current
     drag.current = null
     setDraft(undefined)
     if (commit && move && move.original !== move.next) onChange(move.next)
   }
-  function moveCrop(event: KeyboardEvent<HTMLButtonElement>) {
-    const { moveX: dx, moveY: dy } = readArrowKey(event)
-    if (!dx && !dy) return
+
+  function moveWithKeyboard(event: KeyboardEvent<HTMLButtonElement>) {
+    const { moveX, moveY } = readArrowKey(event)
+    if (!moveX && !moveY) return
+
     event.preventDefault()
-    onChange({
-      ...crop,
-      x: clamp(crop.x + dx, 0, 1 - crop.width),
-      y: clamp(crop.y + dy, 0, 1 - crop.height),
-    })
+    onChange(moveCrop(crop, moveX, moveY))
   }
-  function resizeCrop(event: KeyboardEvent<HTMLButtonElement>) {
-    const { moveX: dx, moveY: dy } = readArrowKey(event)
-    if (!dx && !dy) return
+
+  function resizeWithKeyboard(event: KeyboardEvent<HTMLButtonElement>) {
+    const { moveX, moveY } = readArrowKey(event)
+    if (!moveX && !moveY) return
+
     event.preventDefault()
-    onChange({
-      ...crop,
-      width: clamp(crop.width + dx, 0.02, 1 - crop.x),
-      height: clamp(crop.height + dy, 0.02, 1 - crop.y),
-    })
+    onChange(resizeCrop(crop, moveX, moveY))
   }
+
   const area = draft ?? crop
   return (
     <div className="editor-crop-overlay" ref={viewport}>
@@ -120,7 +115,7 @@ function CropOverlay({
           onPointerMove={update}
           onPointerUp={() => finish(true)}
           onPointerCancel={() => finish(false)}
-          onKeyDown={moveCrop}
+          onKeyDown={moveWithKeyboard}
         />
         <button
           className="editor-crop-resize"
@@ -131,7 +126,7 @@ function CropOverlay({
           onPointerMove={update}
           onPointerUp={() => finish(true)}
           onPointerCancel={() => finish(false)}
-          onKeyDown={resizeCrop}
+          onKeyDown={resizeWithKeyboard}
         />
       </div>
     </div>
@@ -270,6 +265,7 @@ export function EditorPreview({
     }
   }
 
+  const PlaybackIcon = playing ? Pause : Play
   return (
     <section className="editor-preview" aria-label="Preview">
       <div className="editor-preview-stage">
@@ -313,15 +309,7 @@ export function EditorPreview({
             else void play()
           }}
         >
-          {playing ? (
-            <>
-              <Pause size={17} aria-hidden="true" /> Pause preview
-            </>
-          ) : (
-            <>
-              <Play size={17} aria-hidden="true" /> Play preview
-            </>
-          )}
+          <PlaybackIcon size={17} aria-hidden="true" /> {playing ? 'Pause preview' : 'Play preview'}
         </button>
         <p className="hint">
           Source &middot; {clip.sourceWidth} × {clip.sourceHeight} &middot;{' '}
