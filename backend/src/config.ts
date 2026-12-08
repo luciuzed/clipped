@@ -24,25 +24,29 @@ export function parseConfig(values: NodeJS.ProcessEnv) {
   const databaseUrl = z
     .string()
     .url()
-    .refine((value) => /^postgres(?:ql)?:\/\//.test(value), 'Enter a PostgreSQL connection URL.')
+    .refine((value) => {
+      return value.startsWith('postgres://') || value.startsWith('postgresql://')
+    }, 'Enter a PostgreSQL connection URL.')
+
   let connectionString = values.DATABASE_URL
   if (!connectionString && values.CLIPPED_DB_PASSWORD) {
-    const host = values.LOCAL_DATABASE === 'true' && !production ? '127.0.0.1:5434' : 'db:5432'
+    const local = values.LOCAL_DATABASE === 'true' && !production
+    const host = local ? '127.0.0.1:5434' : 'db:5432'
     const password = encodeURIComponent(values.CLIPPED_DB_PASSWORD)
     connectionString = 'postgres://clipped:' + password + '@' + host + '/clipped'
   }
+
+  const developmentDatabase = databaseUrl.default('postgres://clipped@127.0.0.1:5434/clipped')
+  const secret = z.string().min(32, 'Set a session secret of at least 32 characters.')
+
   const env = z
     .object({
-      DATABASE_URL: production
-        ? databaseUrl
-        : databaseUrl.default('postgres://clipped@127.0.0.1:5434/clipped'),
+      DATABASE_URL: production ? databaseUrl : developmentDatabase,
       PORT: z.coerce.number().int().min(1).max(65535).default(3000),
       HOST: z.string().default('127.0.0.1'),
       PUBLIC_URL: production ? origin : origin.default('http://localhost:3000'),
       DATA_DIR: z.string().min(1).default('./data'),
-      SESSION_SECRET: production
-        ? z.string().min(32, 'Set a session secret of at least 32 characters.')
-        : z.string().default(''),
+      SESSION_SECRET: production ? secret : z.string().default(''),
       TRUST_PROXY: z
         .string()
         .default(production ? '' : 'loopback')

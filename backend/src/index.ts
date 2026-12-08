@@ -15,7 +15,14 @@ import { readConfig } from './config.js'
 import { registerWatch } from './watch.js'
 import { settings } from './schema.js'
 
-const serverRoute = /^\/(?:api|v|g|media)(?:\/|$)/
+const serverPaths = new Set(['api', 'v', 'g', 'media'])
+
+function isServerRoute(url: string) {
+  const path = url.split('?')[0]
+  const firstPart = path.split('/')[1]
+  return serverPaths.has(firstPart)
+}
+
 const contentPolicy = [
   "default-src 'self'",
   "script-src 'self'",
@@ -93,9 +100,8 @@ async function main() {
         await scope.register(import('@fastify/static'), { root: dist })
       })
       app.setNotFoundHandler((req, reply) => {
-        const path = req.url.split('?')[0]
         const wantsPage = req.method === 'GET' && req.headers.accept?.includes('text/html')
-        if (wantsPage && !serverRoute.test(path))
+        if (wantsPage && !isServerRoute(req.url))
           return reply.type('text/html; charset=utf-8').send(shell)
         return reply.code(404).send({ error: 'Not found' })
       })
@@ -110,9 +116,10 @@ async function main() {
         },
       })
       await app.register(import('@fastify/middie'))
-      app.use((req, res, next) =>
-        serverRoute.test(req.url?.split('?')[0] ?? '') ? next() : vite.middlewares(req, res, next),
-      )
+      app.use((req, res, next) => {
+        if (isServerRoute(req.url ?? '')) return next()
+        vite.middlewares(req, res, next)
+      })
       renderHtml = async (req) =>
         vite.transformIndexHtml(req.url, await readFile(resolve('frontend/index.html'), 'utf8'))
       app.addHook('onClose', () => vite.close())

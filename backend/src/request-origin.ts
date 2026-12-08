@@ -6,14 +6,17 @@ export function acceptsWriteOrigin(
   publicUrl?: string,
 ) {
   const from = URL.parse(origin)
-  if (!from || from.origin !== origin || (fetchSite && fetchSite !== 'same-origin')) return false
+  if (!from || from.origin !== origin) return false
+  if (fetchSite && fetchSite !== 'same-origin') return false
+
   const direct = URL.parse(protocol + '://' + host)
   if (from.origin === direct?.origin) return true
   if (protocol !== 'http' || from.protocol !== 'https:') return false
 
+  // A tunnel may terminate HTTPS and forward a different Host header.
   const httpsHost = URL.parse('https://' + host)
-  return (
-    (origin === publicUrl && (from.host === httpsHost?.host || fetchSite === 'same-origin')) ||
-    (fetchSite === 'same-origin' && from.host === httpsHost?.host)
-  )
+  const sameHost = from.host === httpsHost?.host
+  const sameOrigin = fetchSite === 'same-origin'
+  if (origin === publicUrl) return sameHost || sameOrigin
+  return sameHost && sameOrigin
 }
